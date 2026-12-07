@@ -315,8 +315,10 @@ function updateAuthDomainHint() {
             .map(d => `@${String(d).trim().replace(/^@/, '')}`)
             .join(', ');
         authDomainHint.textContent = `จำกัดสิทธิ์เฉพาะบัญชีอีเมลองค์กร (${formattedDomains}) เท่านั้น`;
+        authDomainHint.style.display = 'block';
     } else {
-        authDomainHint.textContent = 'คุ้มครองข้อมูลส่วนบุคคลตามหลัก PDPA — เฉพาะผู้ที่ยืนยันตัวตนด้วยบัญชี Google แล้วเท่านั้น';
+        authDomainHint.textContent = '';
+        authDomainHint.style.display = 'none';
     }
 }
 

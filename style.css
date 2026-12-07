@@ -1188,11 +1188,11 @@ h1, h2, h3, h4, h5, h6 {
 
 .auth-card {
     width: 100%;
-    max-width: 440px;
+    max-width: 520px;
     background: var(--bg-surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    padding: 2.5rem 2rem;
+    padding: 2.5rem 2.25rem;
     text-align: center;
     box-shadow: var(--shadow-lg);
 }
@@ -1214,9 +1214,16 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .auth-card h2 {
-    font-size: 1.45rem;
+    font-size: clamp(1.12rem, 2.8vw, 1.35rem);
+    line-height: 1.35;
     margin-bottom: 0.6rem;
     color: var(--text-main);
+}
+
+@media (min-width: 520px) {
+    .auth-card h2 {
+        white-space: nowrap;
+    }
 }
 
 .auth-subtitle {
