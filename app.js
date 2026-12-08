@@ -110,6 +110,10 @@ let currentUser = null;
 let isAdmin = false;
 let pendingCancelKey = null;
 let preserveAuthErrorOnNextSignOut = false;
+let adminUsers = [];
+let adminUidSet = new Set();
+let activityLogs = [];
+let adminUserSearchQuery = '';
 
 // --- Security & Formatting Helpers ---
 function escapeHtml(value) {
@@ -231,8 +235,14 @@ const globalSearch = document.getElementById('global-search');
 // Views & Navigation
 const navBook = document.getElementById('nav-book');
 const navSchedule = document.getElementById('nav-schedule');
+const navAdmin = document.getElementById('nav-admin');
 const viewBooking = document.getElementById('view-booking');
 const viewSchedule = document.getElementById('view-schedule');
+const viewAdmin = document.getElementById('view-admin');
+const adminUserSearch = document.getElementById('admin-user-search');
+const adminStatsBadges = document.getElementById('admin-stats-badges');
+const adminUsersTbody = document.getElementById('admin-users-tbody');
+const adminLogsTbody = document.getElementById('admin-logs-tbody');
 
 // Avatar fallback without inline onerror
 if (userAvatar) {
@@ -243,22 +253,43 @@ if (userAvatar) {
     });
 }
 
+function switchView(viewName) {
+    const target = (viewName === 'admin' && !isAdmin) ? 'booking' : viewName;
+    if (navBook) navBook.classList.toggle('active', target === 'booking');
+    if (navSchedule) navSchedule.classList.toggle('active', target === 'schedule');
+    if (navAdmin) navAdmin.classList.toggle('active', target === 'admin');
+
+    if (viewBooking) viewBooking.style.display = target === 'booking' ? 'block' : 'none';
+    if (viewSchedule) viewSchedule.style.display = target === 'schedule' ? 'block' : 'none';
+    if (viewAdmin) viewAdmin.style.display = target === 'admin' ? 'block' : 'none';
+
+    if (target === 'schedule') renderSchedule();
+    if (target === 'admin') {
+        renderAdminUsers();
+        renderAdminLogs();
+    }
+}
+
 if (navBook && navSchedule && viewBooking && viewSchedule) {
     navBook.addEventListener('click', (e) => {
         e.preventDefault();
-        navBook.classList.add('active');
-        navSchedule.classList.remove('active');
-        viewBooking.style.display = 'block';
-        viewSchedule.style.display = 'none';
+        switchView('booking');
     });
 
     navSchedule.addEventListener('click', (e) => {
         e.preventDefault();
-        navSchedule.classList.add('active');
-        navBook.classList.remove('active');
-        viewBooking.style.display = 'none';
-        viewSchedule.style.display = 'block';
-        renderSchedule();
+        switchView('schedule');
+    });
+}
+
+if (navAdmin) {
+    navAdmin.addEventListener('click', (e) => {
+        e.preventDefault();
+        if (!isAdmin) {
+            showToast('เฉพาะผู้ดูแลระบบเท่านั้นที่เข้าถึงหน้านี้ได้', true);
+            return;
+        }
+        switchView('admin');
     });
 }
 
@@ -337,6 +368,332 @@ function updateUserProfileUI(user, adminFlag) {
         userRoleBadge.textContent = adminFlag ? 'ผู้ดูแลระบบ' : 'ผู้ใช้งาน';
         userRoleBadge.classList.toggle('is-admin', Boolean(adminFlag));
     }
+    if (navAdmin) {
+        navAdmin.style.display = adminFlag ? '' : 'none';
+    }
+}
+
+async function syncCurrentUserProfile(user) {
+    if (!database || !user || !user.uid || !user.email) return;
+    try {
+        await database.ref(`photographer_users/${user.uid}`).update({
+            uid: user.uid,
+            email: user.email,
+            displayName: user.displayName || user.email,
+            photoURL: user.photoURL || '',
+            lastLoginAt: new Date().toISOString()
+        });
+    } catch (error) {
+        console.warn('Unable to sync user profile (non-blocking):', error);
+    }
+}
+
+async function writeActivityLog(action, targetType, targetLabel, detail) {
+    if (!database || !currentUser || !currentUser.uid || !currentUser.email) return;
+    try {
+        await database.ref('photographer_logs').push({
+            action,
+            targetType,
+            targetLabel: String(targetLabel || '').slice(0, 200),
+            detail: String(detail || '').slice(0, 500),
+            actorUid: currentUser.uid,
+            actorEmail: currentUser.email,
+            actorName: String(currentUser.displayName || currentUser.email).slice(0, 150),
+            createdAt: new Date().toISOString()
+        });
+    } catch (error) {
+        console.warn('Unable to write activity log (non-blocking):', error);
+    }
+}
+
+function formatThaiDateTime(isoStr) {
+    if (!isoStr) return '-';
+    const d = new Date(isoStr);
+    if (Number.isNaN(d.getTime())) return String(isoStr);
+    return d.toLocaleString('th-TH', {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+    });
+}
+
+function renderAdminUsers() {
+    if (!adminUsersTbody) return;
+    adminUsersTbody.innerHTML = '';
+
+    const mergedMap = new Map();
+    adminUsers.forEach((u) => {
+        if (u && u.uid) mergedMap.set(u.uid, { ...u });
+    });
+    if (currentUser && currentUser.uid && !mergedMap.has(currentUser.uid)) {
+        mergedMap.set(currentUser.uid, {
+            uid: currentUser.uid,
+            email: currentUser.email,
+            displayName: currentUser.displayName || currentUser.email,
+            photoURL: currentUser.photoURL || '',
+            lastLoginAt: ''
+        });
+    }
+    adminUidSet.forEach((uid) => {
+        if (!mergedMap.has(uid)) {
+            mergedMap.set(uid, {
+                uid,
+                email: `UID: ${uid}`,
+                displayName: 'ผู้ดูแลระบบ (ยังไม่เคยล็อกอินหลังอัปเดต)',
+                photoURL: '',
+                lastLoginAt: ''
+            });
+        }
+    });
+
+    const allUsers = Array.from(mergedMap.values()).sort((a, b) => {
+        const aIsAdmin = adminUidSet.has(a.uid) ? 1 : 0;
+        const bIsAdmin = adminUidSet.has(b.uid) ? 1 : 0;
+        if (aIsAdmin !== bIsAdmin) return bIsAdmin - aIsAdmin;
+        return String(b.lastLoginAt || '').localeCompare(String(a.lastLoginAt || ''));
+    });
+
+    if (adminStatsBadges) {
+        const totalAdmins = allUsers.filter(u => adminUidSet.has(u.uid)).length;
+        adminStatsBadges.innerHTML = `
+            <span class="badge-service">ผู้ใช้ทั้งหมด ${escapeHtml(allUsers.length)} คน</span>
+            <span class="user-role-badge is-admin">ผู้ดูแลระบบ ${escapeHtml(totalAdmins)} คน</span>
+        `;
+    }
+
+    const filteredUsers = adminUserSearchQuery
+        ? allUsers.filter(u =>
+            String(u.displayName || '').toLowerCase().includes(adminUserSearchQuery) ||
+            String(u.email || '').toLowerCase().includes(adminUserSearchQuery) ||
+            String(u.uid || '').toLowerCase().includes(adminUserSearchQuery)
+        )
+        : allUsers;
+
+    if (filteredUsers.length === 0) {
+        adminUsersTbody.innerHTML = `
+            <tr>
+                <td colspan="5" style="text-align: center; padding: 28px; color: var(--text-muted);">
+                    ไม่พบรายชื่อผู้ใช้งานที่ตรงกับเงื่อนไข
+                </td>
+            </tr>
+        `;
+        return;
+    }
+
+    filteredUsers.forEach((u) => {
+        const userIsAdmin = adminUidSet.has(u.uid);
+        const isSelf = currentUser && u.uid === currentUser.uid;
+        const safeUid = escapeHtml(u.uid);
+        const safeName = escapeHtml(u.displayName || u.email || 'ผู้ใช้งาน');
+        const safeEmail = escapeHtml(u.email || '-');
+        const safeAvatar = escapeHtml(u.photoURL || DEFAULT_AVATAR_URL);
+        const safeLastLogin = escapeHtml(formatThaiDateTime(u.lastLoginAt));
+
+        const roleBadgeHTML = userIsAdmin
+            ? `<span class="user-role-badge is-admin">ผู้ดูแลระบบ</span>`
+            : `<span class="user-role-badge">ผู้ใช้งาน</span>`;
+
+        let actionHTML = '';
+        if (isSelf) {
+            actionHTML = `<span class="action-muted">บัญชีของคุณ (ห้ามถอดสิทธิ์ตัวเอง)</span>`;
+        } else if (userIsAdmin) {
+            actionHTML = `<button type="button" class="btn-role-toggle btn-role-revoke" data-user-uid="${safeUid}" data-next-admin="false"><span class="material-symbols-rounded" style="font-size: 16px;">person_remove</span><span>ถอดสิทธิ์ Admin</span></button>`;
+        } else {
+            actionHTML = `<button type="button" class="btn-role-toggle btn-role-grant" data-user-uid="${safeUid}" data-next-admin="true"><span class="material-symbols-rounded" style="font-size: 16px;">admin_panel_settings</span><span>ตั้งเป็น Admin</span></button>`;
+        }
+
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td>
+                <div class="admin-user-cell">
+                    <img src="${safeAvatar}" alt="${safeName}" class="admin-user-avatar" referrerpolicy="no-referrer">
+                    <div>
+                        <div style="font-weight: 600; color: var(--text-main);">${safeName}</div>
+                    </div>
+                </div>
+            </td>
+            <td style="color: var(--text-muted);">${safeEmail}</td>
+            <td style="white-space: nowrap; color: var(--text-muted); font-size: 0.85rem;">${safeLastLogin}</td>
+            <td>${roleBadgeHTML}</td>
+            <td>${actionHTML}</td>
+        `;
+        adminUsersTbody.appendChild(tr);
+    });
+}
+
+function renderAdminLogs() {
+    if (!adminLogsTbody) return;
+    adminLogsTbody.innerHTML = '';
+
+    if (activityLogs.length === 0) {
+        adminLogsTbody.innerHTML = `
+            <tr>
+                <td colspan="4" style="text-align: center; padding: 28px; color: var(--text-muted);">
+                    ยังไม่มีประวัติการใช้งานระบบในขณะนี้
+                </td>
+            </tr>
+        `;
+        return;
+    }
+
+    const sortedLogs = [...activityLogs].sort((a, b) =>
+        String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+    );
+
+    sortedLogs.forEach((log) => {
+        let badgeClass = 'badge-log-create';
+        let badgeLabel = 'ทำรายการ';
+        if (log.action === 'booking_created') {
+            badgeClass = 'badge-log-create';
+            badgeLabel = 'จองคิว';
+        } else if (log.action === 'booking_cancelled') {
+            badgeClass = 'badge-log-cancel';
+            badgeLabel = 'ยกเลิกคิว';
+        } else if (log.action === 'admin_granted') {
+            badgeClass = 'badge-log-role';
+            badgeLabel = 'ตั้งเป็น Admin';
+        } else if (log.action === 'admin_revoked') {
+            badgeClass = 'badge-log-cancel';
+            badgeLabel = 'ถอดสิทธิ์ Admin';
+        }
+
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td style="white-space: nowrap; font-size: 0.85rem; color: var(--text-muted);">${escapeHtml(formatThaiDateTime(log.createdAt))}</td>
+            <td><span class="badge-log ${badgeClass}">${escapeHtml(badgeLabel)}</span></td>
+            <td>
+                <div style="font-weight: 600; color: var(--text-main);">${escapeHtml(log.targetLabel || '-')}</div>
+                ${log.detail ? `<div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 2px;">${escapeHtml(log.detail)}</div>` : ''}
+            </td>
+            <td>
+                <div style="font-weight: 500; color: var(--primary);">${escapeHtml(log.actorName || '-')}</div>
+                <div style="font-size: 0.78rem; color: var(--text-muted);">${escapeHtml(log.actorEmail || '')}</div>
+            </td>
+        `;
+        adminLogsTbody.appendChild(tr);
+    });
+}
+
+async function toggleUserAdminRole(targetUid, grantAdmin, buttonEl) {
+    if (!database || !currentUser || !isAdmin || !targetUid) return;
+    if (targetUid === currentUser.uid) {
+        showToast('ไม่สามารถปรับสิทธิ์ของบัญชีตัวเองได้', true);
+        return;
+    }
+
+    const targetUser = adminUsers.find(u => u.uid === targetUid);
+    const targetLabel = targetUser
+        ? `${targetUser.displayName || targetUser.email} (${targetUser.email || targetUid})`
+        : targetUid;
+
+    if (buttonEl) buttonEl.disabled = true;
+
+    try {
+        const logKey = database.ref('photographer_logs').push().key;
+        const updates = {};
+        updates[`photographer_admins/${targetUid}`] = grantAdmin ? true : null;
+        if (logKey) {
+            updates[`photographer_logs/${logKey}`] = {
+                action: grantAdmin ? 'admin_granted' : 'admin_revoked',
+                targetType: 'user',
+                targetLabel: String(targetLabel).slice(0, 200),
+                detail: grantAdmin ? 'เพิ่มสิทธิ์ผู้ดูแลระบบ' : 'ถอดสิทธิ์ผู้ดูแลระบบ',
+                actorUid: currentUser.uid,
+                actorEmail: currentUser.email,
+                actorName: String(currentUser.displayName || currentUser.email).slice(0, 150),
+                createdAt: new Date().toISOString()
+            };
+        }
+
+        await database.ref().update(updates);
+        showToast(grantAdmin ? `ตั้ง "${targetUser?.displayName || targetUid}" เป็นผู้ดูแลระบบแล้ว` : `ถอดสิทธิ์ผู้ดูแลระบบของ "${targetUser?.displayName || targetUid}" แล้ว`);
+    } catch (error) {
+        console.error('Toggle admin role error:', error);
+        if (isPermissionOrAuthError(error)) {
+            showToast('ไม่สามารถปรับสิทธิ์ได้: ไม่มีสิทธิ์แก้ไข (PERMISSION_DENIED)', true);
+        } else {
+            showToast('เกิดข้อผิดพลาดในการปรับสิทธิ์ กรุณาลองใหม่อีกครั้ง', true);
+        }
+    } finally {
+        if (buttonEl) buttonEl.disabled = false;
+    }
+}
+
+function setupAdminListeners() {
+    if (!database || !currentUser || !isAdmin) return;
+
+    const usersRef = database.ref('photographer_users');
+    usersRef.off();
+    usersRef.on('value', (snapshot) => {
+        const data = snapshot.val();
+        adminUsers = [];
+        if (data) {
+            Object.keys(data).forEach((uid) => {
+                adminUsers.push({ ...data[uid], uid });
+            });
+        }
+        renderAdminUsers();
+    }, (error) => {
+        console.warn('Admin users read error:', error);
+    });
+
+    const adminsRef = database.ref('photographer_admins');
+    adminsRef.off();
+    adminsRef.on('value', (snapshot) => {
+        const data = snapshot.val();
+        adminUidSet = new Set();
+        if (data) {
+            Object.keys(data).forEach((uid) => {
+                if (data[uid] === true) adminUidSet.add(uid);
+            });
+        }
+        renderAdminUsers();
+    }, (error) => {
+        console.warn('Admin list read error:', error);
+    });
+
+    const logsRef = database.ref('photographer_logs').limitToLast(100);
+    logsRef.off();
+    logsRef.on('value', (snapshot) => {
+        const data = snapshot.val();
+        activityLogs = [];
+        if (data) {
+            Object.keys(data).forEach((key) => {
+                activityLogs.push({ ...data[key], key });
+            });
+        }
+        renderAdminLogs();
+    }, (error) => {
+        console.warn('Admin logs read error:', error);
+    });
+}
+
+function setupAdminManagementDelegation() {
+    if (adminUserSearch) {
+        adminUserSearch.addEventListener('input', (e) => {
+            adminUserSearchQuery = e.target.value.trim().toLowerCase();
+            renderAdminUsers();
+        });
+    }
+
+    if (adminUsersTbody) {
+        adminUsersTbody.addEventListener('error', (e) => {
+            const img = e.target;
+            if (img && img.tagName === 'IMG' && !img.src.endsWith(DEFAULT_AVATAR_URL)) {
+                img.src = DEFAULT_AVATAR_URL;
+            }
+        }, true);
+
+        adminUsersTbody.addEventListener('click', (e) => {
+            const btn = e.target.closest('.btn-role-toggle[data-user-uid]');
+            if (!btn) return;
+            const targetUid = btn.dataset.userUid;
+            const grantAdmin = btn.dataset.nextAdmin === 'true';
+            toggleUserAdminRole(targetUid, grantAdmin, btn);
+        });
+    }
 }
 
 async function checkAdminStatus(uid) {
@@ -354,12 +711,19 @@ function clearSessionAndDom() {
     if (database) {
         try {
             database.ref('photographer_bookings').off();
+            database.ref('photographer_users').off();
+            database.ref('photographer_admins').off();
+            database.ref('photographer_logs').off();
         } catch (e) {
             console.warn('Error detaching database listener:', e);
         }
     }
 
     bookings = [];
+    adminUsers = [];
+    adminUidSet.clear();
+    activityLogs = [];
+    adminUserSearchQuery = '';
     knownBookingKeys.clear();
     hasInitializedRealtime = false;
     currentUser = null;
@@ -369,9 +733,15 @@ function clearSessionAndDom() {
     currentPage = 1;
 
     if (globalSearch) globalSearch.value = '';
+    if (adminUserSearch) adminUserSearch.value = '';
     if (scheduleTbody) scheduleTbody.innerHTML = '';
+    if (adminUsersTbody) adminUsersTbody.innerHTML = '';
+    if (adminLogsTbody) adminLogsTbody.innerHTML = '';
+    if (adminStatsBadges) adminStatsBadges.innerHTML = '';
     if (serviceGrid) serviceGrid.innerHTML = '';
     if (otherServicesGrid) otherServicesGrid.innerHTML = '';
+    if (navAdmin) navAdmin.style.display = 'none';
+    switchView('booking');
 
     const paginationControls = document.getElementById('pagination-controls');
     if (paginationControls) paginationControls.innerHTML = '';
@@ -547,6 +917,7 @@ function initAuth() {
         currentUser = user;
         isAdmin = await checkAdminStatus(user.uid);
         updateUserProfileUI(user, isAdmin);
+        syncCurrentUserProfile(user);
 
         clearAuthError();
         if (authOverlay) authOverlay.style.display = 'none';
@@ -556,6 +927,9 @@ function initAuth() {
         renderOtherServices();
         renderCalendar();
         setupDatabaseListener();
+        if (isAdmin) {
+            setupAdminListeners();
+        }
     });
 }
 
@@ -647,36 +1021,37 @@ function renderPhotographers() {
         const todayJobs = getPhotographerTodayJobs(p.name);
         const isBusyToday = todayJobs.length > 0;
 
-        const availabilityBadge = isBusyToday
-            ? `<span class="photographer-avail-badge photographer-avail-busy"><span class="material-symbols-rounded" style="font-size: 14px;">event_busy</span> ติดคิวงานวันนี้ (${escapeHtml(todayJobs.length)})</span>`
-            : `<span class="photographer-avail-badge photographer-avail-free"><span class="material-symbols-rounded" style="font-size: 14px;">check_circle</span> ว่างพร้อมรับงาน</span>`;
+        const statusClass = isBusyToday ? 'is-busy' : 'is-free';
+        const statusText = isBusyToday
+            ? `ติดคิวงานวันนี้ (${escapeHtml(todayJobs.length)})`
+            : 'ว่างพร้อมรับงาน';
 
         const safeName = escapeHtml(p.name);
-        const safeTag = escapeHtml(p.tag);
         const safeCategory = escapeHtml(p.category);
         const safeIcon = escapeHtml(p.icon);
         const safeImage = escapeHtml(p.image);
 
         const cardHTML = `
             <div class="room-card" data-id="${escapeHtml(p.id)}">
-                <div class="room-image" style="position: relative;">
-                    <img src="${safeImage}" alt="${safeName}" loading="lazy" style="height: 100%; width: 100%; object-fit: cover;">
-                    <span class="service-badge">
-                        <span class="material-symbols-rounded" style="font-size: 14px;">star</span> ${safeTag}
-                    </span>
-                    ${availabilityBadge}
+                <div class="room-image">
+                    <img src="${safeImage}" alt="${safeName}" loading="lazy">
                 </div>
                 <div class="room-content">
-                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;">
-                        <span class="badge-service">
-                            <span class="material-symbols-rounded" style="font-size: 14px;">${safeIcon}</span> ${safeCategory}
+                    <div class="card-meta-row">
+                        <span class="card-category">
+                            <span class="material-symbols-rounded" aria-hidden="true">${safeIcon}</span>
+                            <span>${safeCategory}</span>
+                        </span>
+                        <span class="card-status ${statusClass}">
+                            <span class="status-dot" aria-hidden="true"></span>
+                            <span class="status-label">${statusText}</span>
                         </span>
                     </div>
                     <h4 class="room-title">${safeName}</h4>
 
-                    <div class="room-footer" style="justify-content: flex-end;">
-                        <button type="button" class="btn-book" data-booking-target="${safeName}" style="display: inline-flex; align-items: center; gap: 6px;">
-                            <span class="material-symbols-rounded" style="font-size: 17px;">event_available</span>
+                    <div class="room-footer">
+                        <button type="button" class="btn-book" data-booking-target="${safeName}">
+                            <span class="material-symbols-rounded" aria-hidden="true">event_available</span>
                             <span>จอง ${safeName}</span>
                         </button>
                     </div>
@@ -696,20 +1071,20 @@ function renderOtherServices() {
         const todayJobs = getPhotographerTodayJobs(s.name);
         const isBusyToday = todayJobs.length > 0;
 
-        let availabilityBadge = '';
+        const statusClass = isBusyToday ? 'is-busy' : 'is-free';
+        let statusText = '';
         if (s.id === 'studio') {
-            availabilityBadge = isBusyToday
-                ? `<span class="photographer-avail-badge photographer-avail-busy"><span class="material-symbols-rounded" style="font-size: 14px;">event_busy</span> มีการจองวันนี้ (${escapeHtml(todayJobs.length)})</span>`
-                : `<span class="photographer-avail-badge photographer-avail-free"><span class="material-symbols-rounded" style="font-size: 14px;">check_circle</span> ว่างพร้อมใช้งาน</span>`;
+            statusText = isBusyToday
+                ? `มีการจองวันนี้ (${escapeHtml(todayJobs.length)})`
+                : 'ว่างพร้อมใช้งาน';
         } else {
-            availabilityBadge = isBusyToday
-                ? `<span class="photographer-avail-badge photographer-avail-busy"><span class="material-symbols-rounded" style="font-size: 14px;">inventory_2</span> มีรายการยืมวันนี้ (${escapeHtml(todayJobs.length)})</span>`
-                : `<span class="photographer-avail-badge photographer-avail-free"><span class="material-symbols-rounded" style="font-size: 14px;">check_circle</span> พร้อมให้บริการ</span>`;
+            statusText = isBusyToday
+                ? `มีรายการยืมวันนี้ (${escapeHtml(todayJobs.length)})`
+                : 'พร้อมให้บริการ';
         }
 
         const safeName = escapeHtml(s.name);
         const safeDisplayTitle = escapeHtml(s.name === 'ห้องสตูดิโอ' ? 'จองห้องสตูดิโอ ทำสื่อประชาสัมพันธ์' : s.name);
-        const safeTag = escapeHtml(s.tag);
         const safeCategory = escapeHtml(s.category);
         const safeIcon = escapeHtml(s.icon);
         const safeDesc = escapeHtml(s.description);
@@ -718,25 +1093,26 @@ function renderOtherServices() {
 
         const cardHTML = `
             <div class="room-card" data-id="${escapeHtml(s.id)}">
-                <div class="room-image" style="position: relative;">
-                    <img src="${safeImage}" alt="${safeName}" loading="lazy" style="height: 100%; width: 100%; object-fit: cover;">
-                    <span class="service-badge">
-                        <span class="material-symbols-rounded" style="font-size: 14px;">${safeIcon}</span> ${safeTag}
-                    </span>
-                    ${availabilityBadge}
+                <div class="room-image">
+                    <img src="${safeImage}" alt="${safeName}" loading="lazy">
                 </div>
                 <div class="room-content">
-                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;">
-                        <span class="badge-service">
-                            <span class="material-symbols-rounded" style="font-size: 14px;">${safeIcon}</span> ${safeCategory}
+                    <div class="card-meta-row">
+                        <span class="card-category">
+                            <span class="material-symbols-rounded" aria-hidden="true">${safeIcon}</span>
+                            <span>${safeCategory}</span>
+                        </span>
+                        <span class="card-status ${statusClass}">
+                            <span class="status-dot" aria-hidden="true"></span>
+                            <span class="status-label">${statusText}</span>
                         </span>
                     </div>
-                    <h4 class="room-title" style="font-size: 1.15rem; margin-bottom: 6px;">${safeDisplayTitle}</h4>
-                    <p style="font-size: 0.88rem; color: var(--text-muted); line-height: 1.5; margin-bottom: 4px;">${safeDesc}</p>
+                    <h4 class="room-title">${safeDisplayTitle}</h4>
+                    <p class="room-desc">${safeDesc}</p>
 
-                    <div class="room-footer" style="margin-top: 18px; justify-content: flex-end;">
-                        <button type="button" class="btn-book" data-booking-target="${safeName}" style="display: inline-flex; align-items: center; gap: 6px;">
-                            <span class="material-symbols-rounded" style="font-size: 18px;">event_available</span>
+                    <div class="room-footer">
+                        <button type="button" class="btn-book" data-booking-target="${safeName}">
+                            <span class="material-symbols-rounded" aria-hidden="true">event_available</span>
                             <span>${safeButtonText}</span>
                         </button>
                     </div>
@@ -1193,6 +1569,7 @@ async function confirmCancelBooking() {
     }
 
     const bookingKeyToRemove = pendingCancelKey;
+    const cancelledBooking = bookings.find(item => item.key === bookingKeyToRemove);
     const originalHtml = confirmCancelBookingBtn ? confirmCancelBookingBtn.innerHTML : '';
 
     if (confirmCancelBookingBtn) {
@@ -1202,6 +1579,11 @@ async function confirmCancelBooking() {
 
     try {
         await database.ref(`photographer_bookings/${bookingKeyToRemove}`).remove();
+        if (cancelledBooking) {
+            const targetLabel = `${cancelledBooking.title || '-'} (${cancelledBooking.photographer || '-'})`;
+            const detail = `วันที่ ${formatThaiDate(cancelledBooking.date, 'short')} เวลา ${cancelledBooking.startTime || ''}-${cancelledBooking.endTime || ''} น. • ผู้จองเดิม: ${cancelledBooking.bookedBy || '-'}`;
+            writeActivityLog('booking_cancelled', 'booking', targetLabel, detail);
+        }
         closeCancelConfirmModal();
         showToast('ยกเลิกคิวจองเรียบร้อยแล้ว');
     } catch (error) {
@@ -1352,6 +1734,9 @@ if (bookingForm) {
 
         database.ref('photographer_bookings').push(newBooking)
             .then(() => {
+                const logLabel = `${title} (${photographer})`;
+                const logDetail = `วันที่ ${formatThaiDate(date, 'short')} เวลา ${startTime}-${endTime} น.${equipment ? ` • อุปกรณ์: ${equipment}` : ''}`;
+                writeActivityLog('booking_created', 'booking', logLabel, logDetail);
                 closeBookingModal();
                 showToast(successMsg);
             })
@@ -1449,6 +1834,7 @@ document.addEventListener('DOMContentLoaded', () => {
     setupPhotographerFilters();
     setupCardBookingDelegation();
     setupScheduleActionDelegation();
+    setupAdminManagementDelegation();
     setupCalendarDelegation();
     initAuth();
 });

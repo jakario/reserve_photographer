@@ -5,9 +5,71 @@
       ".write": true
     },
     "photographer_admins": {
+      ".read": "auth != null && root.child('photographer_admins').child(auth.uid).val() === true",
       "$uid": {
-        ".read": "auth != null && auth.uid === $uid",
-        ".write": false
+        ".read": "auth != null && (auth.uid === $uid || root.child('photographer_admins').child(auth.uid).val() === true)",
+        ".write": "auth != null && auth.token.email_verified == true && root.child('photographer_admins').child(auth.uid).val() === true && $uid !== auth.uid && (!newData.exists() || (newData.isBoolean() && newData.val() === true))",
+        ".validate": "newData.isBoolean() && newData.val() === true"
+      }
+    },
+    "photographer_users": {
+      ".read": "auth != null && root.child('photographer_admins').child(auth.uid).val() === true",
+      "$uid": {
+        ".read": "auth != null && (auth.uid === $uid || root.child('photographer_admins').child(auth.uid).val() === true)",
+        ".write": "auth != null && auth.token.email_verified == true && auth.uid === $uid",
+        ".validate": "newData.hasChildren(['uid', 'email', 'displayName', 'lastLoginAt']) && newData.child('uid').val() === auth.uid && newData.child('email').val() === auth.token.email",
+        "uid": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 128"
+        },
+        "email": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 254"
+        },
+        "displayName": {
+          ".validate": "newData.isString() && newData.val().length <= 150"
+        },
+        "photoURL": {
+          ".validate": "newData.isString() && newData.val().length <= 500"
+        },
+        "lastLoginAt": {
+          ".validate": "newData.isString() && newData.val().length <= 40"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "photographer_logs": {
+      ".read": "auth != null && root.child('photographer_admins').child(auth.uid).val() === true",
+      "$logId": {
+        ".write": "auth != null && auth.token.email_verified == true && !data.exists() && newData.exists() && newData.child('actorUid').val() === auth.uid && newData.child('actorEmail').val() === auth.token.email",
+        ".validate": "newData.hasChildren(['action', 'targetType', 'targetLabel', 'actorUid', 'actorEmail', 'createdAt'])",
+        "action": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 50"
+        },
+        "targetType": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 50"
+        },
+        "targetLabel": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 200"
+        },
+        "detail": {
+          ".validate": "newData.isString() && newData.val().length <= 500"
+        },
+        "actorUid": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 128"
+        },
+        "actorEmail": {
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 254"
+        },
+        "actorName": {
+          ".validate": "newData.isString() && newData.val().length <= 150"
+        },
+        "createdAt": {
+          ".validate": "newData.isString() && newData.val().length <= 40"
+        },
+        "$other": {
+          ".validate": false
+        }
       }
     },
     "photographer_bookings": {

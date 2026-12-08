@@ -65,6 +65,9 @@
                 <li id="nav-schedule">
                     <a href="#"><span class="material-symbols-rounded">event_note</span> <span>ตารางคิวงาน</span></a>
                 </li>
+                <li id="nav-admin" style="display: none;">
+                    <a href="#"><span class="material-symbols-rounded">manage_accounts</span> <span>จัดการผู้ใช้ & Log</span></a>
+                </li>
             </ul>
             
             <div class="sidebar-calendar" id="sidebar-calendar">
@@ -193,6 +196,66 @@
                             </tbody>
                         </table>
                         <div id="pagination-controls" class="pagination-controls"></div>
+                    </div>
+                </section>
+            </div>
+
+            <!-- Admin View (User Permissions & Activity Logs) -->
+            <div id="view-admin" style="display: none;">
+                <section class="rooms-section" style="padding-top: 2rem;">
+                    <div class="section-header">
+                        <div>
+                            <h3>จัดการสิทธิ์ผู้ใช้งาน (Admin Management)</h3>
+                            <p class="section-desc">กำหนดสิทธิ์ผู้ดูแลระบบให้กับผู้ใช้งานที่เคยเข้าสู่ระบบด้วย Google</p>
+                        </div>
+                    </div>
+
+                    <div class="admin-search-row">
+                        <div class="search-bar admin-user-search">
+                            <span class="material-symbols-rounded">person_search</span>
+                            <input type="text" id="admin-user-search" placeholder="ค้นหาชื่อหรืออีเมลผู้ใช้งาน...">
+                        </div>
+                        <div class="admin-stats-badges" id="admin-stats-badges"></div>
+                    </div>
+
+                    <div class="table-container" style="margin-bottom: 2.2rem;">
+                        <table class="schedule-table">
+                            <thead>
+                                <tr>
+                                    <th>ผู้ใช้งาน</th>
+                                    <th>อีเมล</th>
+                                    <th>เข้าสู่ระบบล่าสุด</th>
+                                    <th>สิทธิ์ปัจจุบัน</th>
+                                    <th>จัดการสิทธิ์</th>
+                                </tr>
+                            </thead>
+                            <tbody id="admin-users-tbody">
+                                <!-- Rows injected by JS -->
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="section-header">
+                        <div>
+                            <h3>ประวัติการใช้งานระบบ (Activity Log)</h3>
+                            <p class="section-desc">แสดงประวัติการจองคิว ยกเลิกคิว และการปรับสิทธิ์ล่าสุด (100 รายการล่าสุด)</p>
+                        </div>
+                    </div>
+
+                    <div class="table-container">
+                        <table class="schedule-table">
+                            <thead>
+                                <tr>
+                                    <th>วัน-เวลา</th>
+                                    <th>กิจกรรม</th>
+                                    <th>รายละเอียด</th>
+                                    <th>ผู้ดำเนินการ</th>
+                                </tr>
+                            </thead>
+                            <tbody id="admin-logs-tbody">
+                                <!-- Rows injected by JS -->
+                            </tbody>
+                        </table>
                     </div>
                 </section>
             </div>
