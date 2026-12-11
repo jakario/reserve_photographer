@@ -65,8 +65,11 @@
                 <li id="nav-schedule">
                     <a href="#"><span class="material-symbols-rounded">event_note</span> <span>ตารางคิวงาน</span></a>
                 </li>
-                <li id="nav-admin" style="display: none;">
-                    <a href="#"><span class="material-symbols-rounded">manage_accounts</span> <span>จัดการผู้ใช้ & Log</span></a>
+                <li id="nav-admin-users" style="display: none;">
+                    <a href="#"><span class="material-symbols-rounded">manage_accounts</span> <span>จัดการผู้ใช้งาน</span></a>
+                </li>
+                <li id="nav-admin-logs" style="display: none;">
+                    <a href="#"><span class="material-symbols-rounded">history</span> <span>ประวัติการใช้งาน</span></a>
                 </li>
             </ul>
             
@@ -200,13 +203,13 @@
                 </section>
             </div>
 
-            <!-- Admin View (User Permissions & Activity Logs) -->
-            <div id="view-admin" style="display: none;">
+            <!-- Admin View: User Management (Like Certificate System) -->
+            <div id="view-admin-users" style="display: none;">
                 <section class="rooms-section" style="padding-top: 2rem;">
                     <div class="section-header">
                         <div>
-                            <h3>จัดการสิทธิ์ผู้ใช้งาน (Admin Management)</h3>
-                            <p class="section-desc">กำหนดสิทธิ์ผู้ดูแลระบบให้กับผู้ใช้งานที่เคยเข้าสู่ระบบด้วย Google</p>
+                            <h3>จัดการผู้ใช้งานและบทบาท</h3>
+                            <p class="section-desc">กำหนดบทบาทและสถานะการใช้งานของผู้ใช้ที่เข้าสู่ระบบด้วย Google</p>
                         </div>
                     </div>
 
@@ -218,15 +221,16 @@
                         <div class="admin-stats-badges" id="admin-stats-badges"></div>
                     </div>
 
-                    <div class="table-container" style="margin-bottom: 2.2rem;">
+                    <div class="table-container">
                         <table class="schedule-table">
                             <thead>
                                 <tr>
                                     <th>ผู้ใช้งาน</th>
                                     <th>อีเมล</th>
                                     <th>เข้าสู่ระบบล่าสุด</th>
-                                    <th>สิทธิ์ปัจจุบัน</th>
-                                    <th>จัดการสิทธิ์</th>
+                                    <th>บทบาท</th>
+                                    <th>สถานะ</th>
+                                    <th>จัดการ</th>
                                 </tr>
                             </thead>
                             <tbody id="admin-users-tbody">
@@ -234,11 +238,50 @@
                             </tbody>
                         </table>
                     </div>
+                </section>
+            </div>
 
+            <!-- Admin View: Activity Logs (Like Certificate System Access Log) -->
+            <div id="view-admin-logs" style="display: none;">
+                <section class="rooms-section" style="padding-top: 2rem;">
                     <div class="section-header">
                         <div>
                             <h3>ประวัติการใช้งานระบบ (Activity Log)</h3>
-                            <p class="section-desc">แสดงประวัติการจองคิว ยกเลิกคิว และการปรับสิทธิ์ล่าสุด (100 รายการล่าสุด)</p>
+                            <p class="section-desc">ตรวจสอบประวัติการเข้าสู่ระบบ จองคิว ยกเลิกคิว และการกำหนดสิทธิ์</p>
+                        </div>
+                        <button type="button" class="btn-primary" id="btn-export-logs-csv" style="display: inline-flex; align-items: center; gap: 8px;">
+                            <span class="material-symbols-rounded" style="font-size: 20px;">download</span>
+                            <span>ส่งออก CSV</span>
+                        </button>
+                    </div>
+
+                    <div class="log-filter-card">
+                        <div class="log-filter-grid">
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label for="log-filter-user">ชื่อผู้ใช้ / รายละเอียด</label>
+                                <input type="text" id="log-filter-user" placeholder="ค้นหาชื่อ, อีเมล หรือชื่องาน...">
+                            </div>
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label for="log-filter-event">เหตุการณ์</label>
+                                <select id="log-filter-event">
+                                    <option value="">-- ทั้งหมด --</option>
+                                    <option value="login">เข้าสู่ระบบ</option>
+                                    <option value="booking_created">จองคิว</option>
+                                    <option value="booking_cancelled">ยกเลิกคิว</option>
+                                    <option value="role_updated">กำหนดสิทธิ์ผู้ใช้</option>
+                                </select>
+                            </div>
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label for="log-filter-from">ตั้งแต่วันที่</label>
+                                <input type="date" id="log-filter-from">
+                            </div>
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label for="log-filter-to">ถึงวันที่</label>
+                                <input type="date" id="log-filter-to">
+                            </div>
+                            <div class="log-filter-actions">
+                                <button type="button" class="btn-secondary" id="btn-log-filter-reset">ล้างตัวกรอง</button>
+                            </div>
                         </div>
                     </div>
 
@@ -247,7 +290,7 @@
                             <thead>
                                 <tr>
                                     <th>วัน-เวลา</th>
-                                    <th>กิจกรรม</th>
+                                    <th>เหตุการณ์</th>
                                     <th>รายละเอียด</th>
                                     <th>ผู้ดำเนินการ</th>
                                 </tr>
@@ -256,6 +299,7 @@
                                 <!-- Rows injected by JS -->
                             </tbody>
                         </table>
+                        <div id="logs-pagination-controls" class="pagination-controls"></div>
                     </div>
                 </section>
             </div>
@@ -418,6 +462,46 @@
                     <button type="submit" class="btn-primary" id="btn-submit-booking">
                         <span class="material-symbols-rounded" style="font-size: 18px; vertical-align: middle; margin-right: 4px;">check</span>
                         <span>ยืนยันการจองคิว</span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Edit User Role Modal (Like Certificate System user_edit_role) -->
+    <div class="modal-overlay" id="edit-role-modal">
+        <div class="modal-content confirm-modal-content">
+            <button type="button" class="close-modal" id="close-role-modal" aria-label="Close role modal">
+                <span class="material-symbols-rounded">close</span>
+            </button>
+            <div class="modal-header">
+                <div class="modal-header-icon">
+                    <span class="material-symbols-rounded">manage_accounts</span>
+                </div>
+                <div>
+                    <h3>กำหนดสิทธิ์สำหรับ: <span id="edit-role-target-name">-</span></h3>
+                    <p id="edit-role-target-email">-</p>
+                </div>
+            </div>
+            <form id="edit-role-form" class="booking-form">
+                <div class="form-group">
+                    <label for="edit-role-select">บทบาทผู้ใช้งาน</label>
+                    <select id="edit-role-select" required>
+                        <option value="user">ผู้ใช้งาน (จองและยกเลิกคิวของตนเอง)</option>
+                        <option value="admin">ผู้ดูแลระบบ (จัดการคิวทั้งหมด + กำหนดสิทธิ์ + ดู Log)</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label class="role-checkbox-label">
+                        <input type="checkbox" id="edit-role-active" checked>
+                        <span>เปิดใช้งานบัญชีนี้ (หากนำออก ผู้ใช้จะไม่สามารถเข้าสู่ระบบได้)</span>
+                    </label>
+                </div>
+                <div class="modal-actions">
+                    <button type="button" class="btn-secondary" id="dismiss-role-modal">ยกเลิก</button>
+                    <button type="submit" class="btn-primary" id="save-role-btn">
+                        <span class="material-symbols-rounded" style="font-size: 18px; vertical-align: middle; margin-right: 4px;">save</span>
+                        <span>บันทึกสิทธิ์</span>
                     </button>
                 </div>
             </form>

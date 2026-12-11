@@ -109,11 +109,19 @@ let knownBookingKeys = new Set();
 let currentUser = null;
 let isAdmin = false;
 let pendingCancelKey = null;
+let pendingEditRoleUid = null;
 let preserveAuthErrorOnNextSignOut = false;
 let adminUsers = [];
 let adminUidSet = new Set();
+let disabledUidSet = new Set();
 let activityLogs = [];
 let adminUserSearchQuery = '';
+let logFilterUser = '';
+let logFilterEvent = '';
+let logFilterFrom = '';
+let logFilterTo = '';
+let logsCurrentPage = 1;
+const logsPerPage = 15;
 
 // --- Security & Formatting Helpers ---
 function escapeHtml(value) {
@@ -235,14 +243,34 @@ const globalSearch = document.getElementById('global-search');
 // Views & Navigation
 const navBook = document.getElementById('nav-book');
 const navSchedule = document.getElementById('nav-schedule');
-const navAdmin = document.getElementById('nav-admin');
+const navAdminUsers = document.getElementById('nav-admin-users');
+const navAdminLogs = document.getElementById('nav-admin-logs');
 const viewBooking = document.getElementById('view-booking');
 const viewSchedule = document.getElementById('view-schedule');
-const viewAdmin = document.getElementById('view-admin');
+const viewAdminUsers = document.getElementById('view-admin-users');
+const viewAdminLogs = document.getElementById('view-admin-logs');
 const adminUserSearch = document.getElementById('admin-user-search');
 const adminStatsBadges = document.getElementById('admin-stats-badges');
 const adminUsersTbody = document.getElementById('admin-users-tbody');
 const adminLogsTbody = document.getElementById('admin-logs-tbody');
+
+const logFilterUserInput = document.getElementById('log-filter-user');
+const logFilterEventSelect = document.getElementById('log-filter-event');
+const logFilterFromInput = document.getElementById('log-filter-from');
+const logFilterToInput = document.getElementById('log-filter-to');
+const btnLogFilterReset = document.getElementById('btn-log-filter-reset');
+const btnExportLogsCsv = document.getElementById('btn-export-logs-csv');
+const logsPaginationControls = document.getElementById('logs-pagination-controls');
+
+const editRoleModal = document.getElementById('edit-role-modal');
+const closeRoleModalBtn = document.getElementById('close-role-modal');
+const dismissRoleModalBtn = document.getElementById('dismiss-role-modal');
+const editRoleForm = document.getElementById('edit-role-form');
+const editRoleTargetName = document.getElementById('edit-role-target-name');
+const editRoleTargetEmail = document.getElementById('edit-role-target-email');
+const editRoleSelect = document.getElementById('edit-role-select');
+const editRoleActiveCheckbox = document.getElementById('edit-role-active');
+const saveRoleBtn = document.getElementById('save-role-btn');
 
 // Avatar fallback without inline onerror
 if (userAvatar) {
@@ -254,20 +282,22 @@ if (userAvatar) {
 }
 
 function switchView(viewName) {
-    const target = (viewName === 'admin' && !isAdmin) ? 'booking' : viewName;
+    const isAdminView = viewName === 'admin-users' || viewName === 'admin-logs';
+    const target = (isAdminView && !isAdmin) ? 'booking' : viewName;
+
     if (navBook) navBook.classList.toggle('active', target === 'booking');
     if (navSchedule) navSchedule.classList.toggle('active', target === 'schedule');
-    if (navAdmin) navAdmin.classList.toggle('active', target === 'admin');
+    if (navAdminUsers) navAdminUsers.classList.toggle('active', target === 'admin-users');
+    if (navAdminLogs) navAdminLogs.classList.toggle('active', target === 'admin-logs');
 
     if (viewBooking) viewBooking.style.display = target === 'booking' ? 'block' : 'none';
     if (viewSchedule) viewSchedule.style.display = target === 'schedule' ? 'block' : 'none';
-    if (viewAdmin) viewAdmin.style.display = target === 'admin' ? 'block' : 'none';
+    if (viewAdminUsers) viewAdminUsers.style.display = target === 'admin-users' ? 'block' : 'none';
+    if (viewAdminLogs) viewAdminLogs.style.display = target === 'admin-logs' ? 'block' : 'none';
 
     if (target === 'schedule') renderSchedule();
-    if (target === 'admin') {
-        renderAdminUsers();
-        renderAdminLogs();
-    }
+    if (target === 'admin-users') renderAdminUsers();
+    if (target === 'admin-logs') renderAdminLogs();
 }
 
 if (navBook && navSchedule && viewBooking && viewSchedule) {
@@ -282,14 +312,25 @@ if (navBook && navSchedule && viewBooking && viewSchedule) {
     });
 }
 
-if (navAdmin) {
-    navAdmin.addEventListener('click', (e) => {
+if (navAdminUsers) {
+    navAdminUsers.addEventListener('click', (e) => {
         e.preventDefault();
         if (!isAdmin) {
             showToast('เฉพาะผู้ดูแลระบบเท่านั้นที่เข้าถึงหน้านี้ได้', true);
             return;
         }
-        switchView('admin');
+        switchView('admin-users');
+    });
+}
+
+if (navAdminLogs) {
+    navAdminLogs.addEventListener('click', (e) => {
+        e.preventDefault();
+        if (!isAdmin) {
+            showToast('เฉพาะผู้ดูแลระบบเท่านั้นที่เข้าถึงหน้านี้ได้', true);
+            return;
+        }
+        switchView('admin-logs');
     });
 }
 
@@ -368,8 +409,11 @@ function updateUserProfileUI(user, adminFlag) {
         userRoleBadge.textContent = adminFlag ? 'ผู้ดูแลระบบ' : 'ผู้ใช้งาน';
         userRoleBadge.classList.toggle('is-admin', Boolean(adminFlag));
     }
-    if (navAdmin) {
-        navAdmin.style.display = adminFlag ? '' : 'none';
+    if (navAdminUsers) {
+        navAdminUsers.style.display = adminFlag ? '' : 'none';
+    }
+    if (navAdminLogs) {
+        navAdminLogs.style.display = adminFlag ? '' : 'none';
     }
 }
 
@@ -457,9 +501,11 @@ function renderAdminUsers() {
 
     if (adminStatsBadges) {
         const totalAdmins = allUsers.filter(u => adminUidSet.has(u.uid)).length;
+        const totalDisabled = allUsers.filter(u => disabledUidSet.has(u.uid)).length;
         adminStatsBadges.innerHTML = `
             <span class="badge-service">ผู้ใช้ทั้งหมด ${escapeHtml(allUsers.length)} คน</span>
             <span class="user-role-badge is-admin">ผู้ดูแลระบบ ${escapeHtml(totalAdmins)} คน</span>
+            ${totalDisabled > 0 ? `<span class="badge-log badge-account-disabled">ปิดใช้งาน ${escapeHtml(totalDisabled)} คน</span>` : ''}
         `;
     }
 
@@ -474,7 +520,7 @@ function renderAdminUsers() {
     if (filteredUsers.length === 0) {
         adminUsersTbody.innerHTML = `
             <tr>
-                <td colspan="5" style="text-align: center; padding: 28px; color: var(--text-muted);">
+                <td colspan="6" style="text-align: center; padding: 28px; color: var(--text-muted);">
                     ไม่พบรายชื่อผู้ใช้งานที่ตรงกับเงื่อนไข
                 </td>
             </tr>
@@ -484,6 +530,7 @@ function renderAdminUsers() {
 
     filteredUsers.forEach((u) => {
         const userIsAdmin = adminUidSet.has(u.uid);
+        const userIsDisabled = disabledUidSet.has(u.uid);
         const isSelf = currentUser && u.uid === currentUser.uid;
         const safeUid = escapeHtml(u.uid);
         const safeName = escapeHtml(u.displayName || u.email || 'ผู้ใช้งาน');
@@ -495,14 +542,13 @@ function renderAdminUsers() {
             ? `<span class="user-role-badge is-admin">ผู้ดูแลระบบ</span>`
             : `<span class="user-role-badge">ผู้ใช้งาน</span>`;
 
-        let actionHTML = '';
-        if (isSelf) {
-            actionHTML = `<span class="action-muted">บัญชีของคุณ (ห้ามถอดสิทธิ์ตัวเอง)</span>`;
-        } else if (userIsAdmin) {
-            actionHTML = `<button type="button" class="btn-role-toggle btn-role-revoke" data-user-uid="${safeUid}" data-next-admin="false"><span class="material-symbols-rounded" style="font-size: 16px;">person_remove</span><span>ถอดสิทธิ์ Admin</span></button>`;
-        } else {
-            actionHTML = `<button type="button" class="btn-role-toggle btn-role-grant" data-user-uid="${safeUid}" data-next-admin="true"><span class="material-symbols-rounded" style="font-size: 16px;">admin_panel_settings</span><span>ตั้งเป็น Admin</span></button>`;
-        }
+        const statusBadgeHTML = userIsDisabled
+            ? `<span class="badge-log badge-account-disabled">ปิดใช้งาน</span>`
+            : `<span class="badge-log badge-account-active">เปิดใช้งาน</span>`;
+
+        const actionHTML = isSelf
+            ? `<span class="action-muted">บัญชีของคุณ</span>`
+            : `<button type="button" class="btn-role-toggle btn-role-grant" data-edit-role-uid="${safeUid}"><span class="material-symbols-rounded" style="font-size: 16px;">tune</span><span>กำหนดสิทธิ์</span></button>`;
 
         const tr = document.createElement('tr');
         tr.innerHTML = `
@@ -517,52 +563,106 @@ function renderAdminUsers() {
             <td style="color: var(--text-muted);">${safeEmail}</td>
             <td style="white-space: nowrap; color: var(--text-muted); font-size: 0.85rem;">${safeLastLogin}</td>
             <td>${roleBadgeHTML}</td>
+            <td>${statusBadgeHTML}</td>
             <td>${actionHTML}</td>
         `;
         adminUsersTbody.appendChild(tr);
     });
 }
 
+function getLogEventDisplay(action) {
+    if (action === 'login') return { badgeClass: 'badge-log-login', label: 'เข้าสู่ระบบ' };
+    if (action === 'booking_created') return { badgeClass: 'badge-log-create', label: 'จองคิว' };
+    if (action === 'booking_cancelled') return { badgeClass: 'badge-log-cancel', label: 'ยกเลิกคิว' };
+    if (action === 'role_updated' || action === 'admin_granted') return { badgeClass: 'badge-log-role', label: 'กำหนดสิทธิ์ผู้ใช้' };
+    if (action === 'admin_revoked') return { badgeClass: 'badge-log-cancel', label: 'ถอดสิทธิ์ Admin' };
+    return { badgeClass: 'badge-log-create', label: 'ทำรายการ' };
+}
+
+function getFilteredLogs() {
+    const sorted = [...activityLogs].sort((a, b) =>
+        String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+    );
+
+    return sorted.filter((log) => {
+        if (logFilterUser) {
+            const hay = `${log.actorName || ''} ${log.actorEmail || ''} ${log.targetLabel || ''} ${log.detail || ''}`.toLowerCase();
+            if (!hay.includes(logFilterUser)) return false;
+        }
+        if (logFilterEvent) {
+            if (logFilterEvent === 'role_updated') {
+                if (log.action !== 'role_updated' && log.action !== 'admin_granted' && log.action !== 'admin_revoked') return false;
+            } else if (log.action !== logFilterEvent) {
+                return false;
+            }
+        }
+        if (logFilterFrom || logFilterTo) {
+            const logDate = log.createdAt ? new Date(log.createdAt) : null;
+            if (!logDate || Number.isNaN(logDate.getTime())) return false;
+            const localDateStr = `${logDate.getFullYear()}-${String(logDate.getMonth() + 1).padStart(2, '0')}-${String(logDate.getDate()).padStart(2, '0')}`;
+            if (logFilterFrom && localDateStr < logFilterFrom) return false;
+            if (logFilterTo && localDateStr > logFilterTo) return false;
+        }
+        return true;
+    });
+}
+
+function renderLogsPagination(totalPages) {
+    if (!logsPaginationControls) return;
+    logsPaginationControls.innerHTML = '';
+    if (totalPages <= 1) return;
+
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.innerHTML = '<span class="material-symbols-rounded" style="font-size: 18px;">chevron_left</span>';
+    prevBtn.style.cssText = `display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-main); color: var(--text-main); cursor: ${logsCurrentPage === 1 ? 'not-allowed' : 'pointer'}; opacity: ${logsCurrentPage === 1 ? '0.5' : '1'}; transition: background 0.2s;`;
+    prevBtn.disabled = logsCurrentPage === 1;
+    prevBtn.onclick = () => { if (logsCurrentPage > 1) { logsCurrentPage--; renderAdminLogs(); } };
+    logsPaginationControls.appendChild(prevBtn);
+
+    const pageIndicator = document.createElement('span');
+    pageIndicator.textContent = `หน้า ${logsCurrentPage} / ${totalPages}`;
+    pageIndicator.style.cssText = `font-size: 0.9rem; color: var(--text-muted); margin: 0 10px; font-weight: 500;`;
+    logsPaginationControls.appendChild(pageIndicator);
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.innerHTML = '<span class="material-symbols-rounded" style="font-size: 18px;">chevron_right</span>';
+    nextBtn.style.cssText = `display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-main); color: var(--text-main); cursor: ${logsCurrentPage === totalPages ? 'not-allowed' : 'pointer'}; opacity: ${logsCurrentPage === totalPages ? '0.5' : '1'}; transition: background 0.2s;`;
+    nextBtn.disabled = logsCurrentPage === totalPages;
+    nextBtn.onclick = () => { if (logsCurrentPage < totalPages) { logsCurrentPage++; renderAdminLogs(); } };
+    logsPaginationControls.appendChild(nextBtn);
+}
+
 function renderAdminLogs() {
     if (!adminLogsTbody) return;
     adminLogsTbody.innerHTML = '';
 
-    if (activityLogs.length === 0) {
+    const filteredLogs = getFilteredLogs();
+    if (filteredLogs.length === 0) {
         adminLogsTbody.innerHTML = `
             <tr>
                 <td colspan="4" style="text-align: center; padding: 28px; color: var(--text-muted);">
-                    ยังไม่มีประวัติการใช้งานระบบในขณะนี้
+                    ไม่พบประวัติการใช้งานตามเงื่อนไขที่เลือก
                 </td>
             </tr>
         `;
+        if (logsPaginationControls) logsPaginationControls.innerHTML = '';
         return;
     }
 
-    const sortedLogs = [...activityLogs].sort((a, b) =>
-        String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
-    );
+    const totalPages = Math.ceil(filteredLogs.length / logsPerPage);
+    if (logsCurrentPage > totalPages && totalPages > 0) logsCurrentPage = totalPages;
 
-    sortedLogs.forEach((log) => {
-        let badgeClass = 'badge-log-create';
-        let badgeLabel = 'ทำรายการ';
-        if (log.action === 'booking_created') {
-            badgeClass = 'badge-log-create';
-            badgeLabel = 'จองคิว';
-        } else if (log.action === 'booking_cancelled') {
-            badgeClass = 'badge-log-cancel';
-            badgeLabel = 'ยกเลิกคิว';
-        } else if (log.action === 'admin_granted') {
-            badgeClass = 'badge-log-role';
-            badgeLabel = 'ตั้งเป็น Admin';
-        } else if (log.action === 'admin_revoked') {
-            badgeClass = 'badge-log-cancel';
-            badgeLabel = 'ถอดสิทธิ์ Admin';
-        }
+    const startIdx = (logsCurrentPage - 1) * logsPerPage;
+    const pageLogs = filteredLogs.slice(startIdx, startIdx + logsPerPage);
 
+    pageLogs.forEach((log) => {
+        const eventInfo = getLogEventDisplay(log.action);
         const tr = document.createElement('tr');
         tr.innerHTML = `
             <td style="white-space: nowrap; font-size: 0.85rem; color: var(--text-muted);">${escapeHtml(formatThaiDateTime(log.createdAt))}</td>
-            <td><span class="badge-log ${badgeClass}">${escapeHtml(badgeLabel)}</span></td>
+            <td><span class="badge-log ${eventInfo.badgeClass}">${escapeHtml(eventInfo.label)}</span></td>
             <td>
                 <div style="font-weight: 600; color: var(--text-main);">${escapeHtml(log.targetLabel || '-')}</div>
                 ${log.detail ? `<div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 2px;">${escapeHtml(log.detail)}</div>` : ''}
@@ -574,32 +674,117 @@ function renderAdminLogs() {
         `;
         adminLogsTbody.appendChild(tr);
     });
+
+    renderLogsPagination(totalPages);
 }
 
-async function toggleUserAdminRole(targetUid, grantAdmin, buttonEl) {
-    if (!database || !currentUser || !isAdmin || !targetUid) return;
-    if (targetUid === currentUser.uid) {
-        showToast('ไม่สามารถปรับสิทธิ์ของบัญชีตัวเองได้', true);
+function escapeCsvCell(value) {
+    let str = String(value === null || value === undefined ? '' : value);
+    if (/^[=+\-@\t\r]/.test(str)) {
+        str = `'${str}`;
+    }
+    return `"${str.replace(/"/g, '""')}"`;
+}
+
+function exportLogsCsv() {
+    if (!isAdmin) return;
+    const filteredLogs = getFilteredLogs();
+    if (filteredLogs.length === 0) {
+        showToast('ไม่มีข้อมูล Log สำหรับส่งออก CSV', true);
         return;
     }
+
+    const headers = ['วัน-เวลา', 'เหตุการณ์', 'รายการ', 'รายละเอียด', 'ผู้ดำเนินการ', 'อีเมล'];
+    const rows = filteredLogs.map((log) => {
+        const eventInfo = getLogEventDisplay(log.action);
+        return [
+            formatThaiDateTime(log.createdAt),
+            eventInfo.label,
+            log.targetLabel || '-',
+            log.detail || '',
+            log.actorName || '-',
+            log.actorEmail || ''
+        ].map(escapeCsvCell).join(',');
+    });
+
+    const csvContent = '\uFEFF' + [headers.map(escapeCsvCell).join(','), ...rows].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `photographer-activity-logs-${getLocalTodayStr()}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast(`ส่งออกไฟล์ CSV จำนวน ${filteredLogs.length} รายการสำเร็จ`);
+}
+
+function openEditRoleModal(targetUid) {
+    if (!isAdmin || !currentUser || !targetUid || targetUid === currentUser.uid) {
+        showToast('ไม่สามารถแก้ไขสิทธิ์ของบัญชีตัวเองได้', true);
+        return;
+    }
+
+    const targetUser = adminUsers.find(u => u.uid === targetUid) || { uid: targetUid, displayName: targetUid, email: '' };
+    pendingEditRoleUid = targetUid;
+
+    if (editRoleTargetName) editRoleTargetName.textContent = targetUser.displayName || targetUser.email || targetUid;
+    if (editRoleTargetEmail) editRoleTargetEmail.textContent = targetUser.email || `UID: ${targetUid}`;
+    if (editRoleSelect) editRoleSelect.value = adminUidSet.has(targetUid) ? 'admin' : 'user';
+    if (editRoleActiveCheckbox) editRoleActiveCheckbox.checked = !disabledUidSet.has(targetUid);
+
+    if (editRoleModal) editRoleModal.classList.add('active');
+    document.body.style.overflow = 'hidden';
+}
+
+function closeEditRoleModal() {
+    pendingEditRoleUid = null;
+    if (editRoleModal) editRoleModal.classList.remove('active');
+    document.body.style.overflow = 'auto';
+}
+
+async function handleSaveUserRole(e) {
+    e.preventDefault();
+    if (!database || !currentUser || !isAdmin || !pendingEditRoleUid) {
+        closeEditRoleModal();
+        return;
+    }
+
+    const targetUid = pendingEditRoleUid;
+    if (targetUid === currentUser.uid) {
+        showToast('ไม่สามารถปรับสิทธิ์ของบัญชีตัวเองได้', true);
+        closeEditRoleModal();
+        return;
+    }
+
+    const nextRole = editRoleSelect ? editRoleSelect.value : 'user';
+    const nextIsActive = editRoleActiveCheckbox ? editRoleActiveCheckbox.checked : true;
+    const grantAdmin = nextRole === 'admin';
 
     const targetUser = adminUsers.find(u => u.uid === targetUid);
     const targetLabel = targetUser
         ? `${targetUser.displayName || targetUser.email} (${targetUser.email || targetUid})`
         : targetUid;
 
-    if (buttonEl) buttonEl.disabled = true;
+    const originalHtml = saveRoleBtn ? saveRoleBtn.innerHTML : '';
+    if (saveRoleBtn) {
+        saveRoleBtn.disabled = true;
+        saveRoleBtn.innerHTML = '<span class="material-symbols-rounded" style="font-size: 18px; vertical-align: middle; margin-right: 4px;">sync</span><span>กำลังบันทึก...</span>';
+    }
 
     try {
         const logKey = database.ref('photographer_logs').push().key;
         const updates = {};
         updates[`photographer_admins/${targetUid}`] = grantAdmin ? true : null;
+        updates[`photographer_disabled/${targetUid}`] = nextIsActive ? null : true;
+
         if (logKey) {
             updates[`photographer_logs/${logKey}`] = {
-                action: grantAdmin ? 'admin_granted' : 'admin_revoked',
+                action: 'role_updated',
                 targetType: 'user',
                 targetLabel: String(targetLabel).slice(0, 200),
-                detail: grantAdmin ? 'เพิ่มสิทธิ์ผู้ดูแลระบบ' : 'ถอดสิทธิ์ผู้ดูแลระบบ',
+                detail: `บทบาท: ${grantAdmin ? 'ผู้ดูแลระบบ' : 'ผู้ใช้งาน'} • สถานะ: ${nextIsActive ? 'เปิดใช้งาน' : 'ปิดใช้งาน'}`,
                 actorUid: currentUser.uid,
                 actorEmail: currentUser.email,
                 actorName: String(currentUser.displayName || currentUser.email).slice(0, 150),
@@ -608,16 +793,20 @@ async function toggleUserAdminRole(targetUid, grantAdmin, buttonEl) {
         }
 
         await database.ref().update(updates);
-        showToast(grantAdmin ? `ตั้ง "${targetUser?.displayName || targetUid}" เป็นผู้ดูแลระบบแล้ว` : `ถอดสิทธิ์ผู้ดูแลระบบของ "${targetUser?.displayName || targetUid}" แล้ว`);
+        closeEditRoleModal();
+        showToast(`บันทึกสิทธิ์ของ "${targetUser?.displayName || targetUid}" เรียบร้อยแล้ว`);
     } catch (error) {
-        console.error('Toggle admin role error:', error);
+        console.error('Save user role error:', error);
         if (isPermissionOrAuthError(error)) {
-            showToast('ไม่สามารถปรับสิทธิ์ได้: ไม่มีสิทธิ์แก้ไข (PERMISSION_DENIED)', true);
+            showToast('ไม่สามารถบันทึกสิทธิ์ได้: ไม่มีสิทธิ์แก้ไข (PERMISSION_DENIED)', true);
         } else {
-            showToast('เกิดข้อผิดพลาดในการปรับสิทธิ์ กรุณาลองใหม่อีกครั้ง', true);
+            showToast('เกิดข้อผิดพลาดในการบันทึกสิทธิ์ กรุณาลองใหม่อีกครั้ง', true);
         }
     } finally {
-        if (buttonEl) buttonEl.disabled = false;
+        if (saveRoleBtn) {
+            saveRoleBtn.disabled = false;
+            saveRoleBtn.innerHTML = originalHtml;
+        }
     }
 }
 
@@ -654,7 +843,22 @@ function setupAdminListeners() {
         console.warn('Admin list read error:', error);
     });
 
-    const logsRef = database.ref('photographer_logs').limitToLast(100);
+    const disabledRef = database.ref('photographer_disabled');
+    disabledRef.off();
+    disabledRef.on('value', (snapshot) => {
+        const data = snapshot.val();
+        disabledUidSet = new Set();
+        if (data) {
+            Object.keys(data).forEach((uid) => {
+                if (data[uid] === true) disabledUidSet.add(uid);
+            });
+        }
+        renderAdminUsers();
+    }, (error) => {
+        console.warn('Disabled users read error:', error);
+    });
+
+    const logsRef = database.ref('photographer_logs').limitToLast(200);
     logsRef.off();
     logsRef.on('value', (snapshot) => {
         const data = snapshot.val();
@@ -687,12 +891,60 @@ function setupAdminManagementDelegation() {
         }, true);
 
         adminUsersTbody.addEventListener('click', (e) => {
-            const btn = e.target.closest('.btn-role-toggle[data-user-uid]');
+            const btn = e.target.closest('button[data-edit-role-uid]');
             if (!btn) return;
-            const targetUid = btn.dataset.userUid;
-            const grantAdmin = btn.dataset.nextAdmin === 'true';
-            toggleUserAdminRole(targetUid, grantAdmin, btn);
+            openEditRoleModal(btn.dataset.editRoleUid);
         });
+    }
+
+    if (closeRoleModalBtn) closeRoleModalBtn.addEventListener('click', closeEditRoleModal);
+    if (dismissRoleModalBtn) dismissRoleModalBtn.addEventListener('click', closeEditRoleModal);
+    if (editRoleModal) {
+        editRoleModal.addEventListener('click', (e) => {
+            if (e.target === editRoleModal) closeEditRoleModal();
+        });
+    }
+    if (editRoleForm) {
+        editRoleForm.addEventListener('submit', handleSaveUserRole);
+    }
+
+    const onLogFilterChange = () => {
+        logFilterUser = (logFilterUserInput?.value || '').trim().toLowerCase();
+        logFilterEvent = logFilterEventSelect?.value || '';
+        logFilterFrom = logFilterFromInput?.value || '';
+        logFilterTo = logFilterToInput?.value || '';
+        logsCurrentPage = 1;
+        renderAdminLogs();
+    };
+
+    if (logFilterUserInput) logFilterUserInput.addEventListener('input', onLogFilterChange);
+    if (logFilterEventSelect) logFilterEventSelect.addEventListener('change', onLogFilterChange);
+    if (logFilterFromInput) logFilterFromInput.addEventListener('change', onLogFilterChange);
+    if (logFilterToInput) logFilterToInput.addEventListener('change', onLogFilterChange);
+
+    if (btnLogFilterReset) {
+        btnLogFilterReset.addEventListener('click', () => {
+            if (logFilterUserInput) logFilterUserInput.value = '';
+            if (logFilterEventSelect) logFilterEventSelect.value = '';
+            if (logFilterFromInput) logFilterFromInput.value = '';
+            if (logFilterToInput) logFilterToInput.value = '';
+            onLogFilterChange();
+        });
+    }
+
+    if (btnExportLogsCsv) {
+        btnExportLogsCsv.addEventListener('click', exportLogsCsv);
+    }
+}
+
+async function checkUserDisabled(uid) {
+    if (!database || !uid) return false;
+    try {
+        const snapshot = await database.ref(`photographer_disabled/${uid}`).once('value');
+        return snapshot.val() === true;
+    } catch (error) {
+        console.warn('Unable to verify disabled status, defaulting to active:', error);
+        return false;
     }
 }
 
@@ -713,6 +965,7 @@ function clearSessionAndDom() {
             database.ref('photographer_bookings').off();
             database.ref('photographer_users').off();
             database.ref('photographer_admins').off();
+            database.ref('photographer_disabled').off();
             database.ref('photographer_logs').off();
         } catch (e) {
             console.warn('Error detaching database listener:', e);
@@ -722,25 +975,38 @@ function clearSessionAndDom() {
     bookings = [];
     adminUsers = [];
     adminUidSet.clear();
+    disabledUidSet.clear();
     activityLogs = [];
     adminUserSearchQuery = '';
+    logFilterUser = '';
+    logFilterEvent = '';
+    logFilterFrom = '';
+    logFilterTo = '';
+    logsCurrentPage = 1;
     knownBookingKeys.clear();
     hasInitializedRealtime = false;
     currentUser = null;
     isAdmin = false;
     pendingCancelKey = null;
+    pendingEditRoleUid = null;
     searchQuery = '';
     currentPage = 1;
 
     if (globalSearch) globalSearch.value = '';
     if (adminUserSearch) adminUserSearch.value = '';
+    if (logFilterUserInput) logFilterUserInput.value = '';
+    if (logFilterEventSelect) logFilterEventSelect.value = '';
+    if (logFilterFromInput) logFilterFromInput.value = '';
+    if (logFilterToInput) logFilterToInput.value = '';
     if (scheduleTbody) scheduleTbody.innerHTML = '';
     if (adminUsersTbody) adminUsersTbody.innerHTML = '';
     if (adminLogsTbody) adminLogsTbody.innerHTML = '';
     if (adminStatsBadges) adminStatsBadges.innerHTML = '';
+    if (logsPaginationControls) logsPaginationControls.innerHTML = '';
     if (serviceGrid) serviceGrid.innerHTML = '';
     if (otherServicesGrid) otherServicesGrid.innerHTML = '';
-    if (navAdmin) navAdmin.style.display = 'none';
+    if (navAdminUsers) navAdminUsers.style.display = 'none';
+    if (navAdminLogs) navAdminLogs.style.display = 'none';
     switchView('booking');
 
     const paginationControls = document.getElementById('pagination-controls');
@@ -765,6 +1031,7 @@ function clearSessionAndDom() {
 
     closeBookingModal();
     closeCancelConfirmModal();
+    closeEditRoleModal();
 
     if (appContainer) appContainer.style.display = 'none';
     if (authOverlay) authOverlay.style.display = 'flex';
@@ -825,8 +1092,9 @@ async function handleLogout() {
     preserveAuthErrorOnNextSignOut = false;
     try {
         localStorage.removeItem('photographer_bookings_data');
+        sessionStorage.removeItem('logged_session_uid');
     } catch (e) {
-        console.warn('Unable to clear legacy localStorage cache:', e);
+        console.warn('Unable to clear storage cache:', e);
     }
 
     clearSessionAndDom();
@@ -912,12 +1180,38 @@ function initAuth() {
             return;
         }
 
+        // Check if account has been disabled by Admin
+        const isDisabled = await checkUserDisabled(user.uid);
+        if (isDisabled) {
+            const disabledMsg = 'บัญชีนี้ถูกปิดใช้งานชั่วคราว กรุณาติดต่อผู้ดูแลระบบ';
+            preserveAuthErrorOnNextSignOut = true;
+            clearSessionAndDom();
+            showAuthError(disabledMsg);
+            showToast(disabledMsg, true);
+            setAuthLoading(false);
+            try {
+                await auth.signOut();
+            } catch (signOutErr) {
+                console.error('Forced signOut error:', signOutErr);
+            }
+            return;
+        }
+
         // Authenticated and allowed
         setAuthLoading(true);
         currentUser = user;
         isAdmin = await checkAdminStatus(user.uid);
         updateUserProfileUI(user, isAdmin);
         syncCurrentUserProfile(user);
+
+        try {
+            if (sessionStorage.getItem('logged_session_uid') !== user.uid) {
+                sessionStorage.setItem('logged_session_uid', user.uid);
+                writeActivityLog('login', 'auth', user.displayName || user.email, `เข้าสู่ระบบด้วย ${user.email}`);
+            }
+        } catch (e) {
+            // sessionStorage may be unavailable in restricted contexts
+        }
 
         clearAuthError();
         if (authOverlay) authOverlay.style.display = 'none';

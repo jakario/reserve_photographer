@@ -10,10 +10,10 @@
 - **Ignored Files:** `.vercel` และ `.env*` อยู่ใน `.gitignore`
 
 ## 2. Authentication, Security & Database
-- **Firebase Project Sharing:** แชร์ `firebaseConfig` เดียวกับระบบจองห้องประชุม (`bookings`) แต่แยก path เป็น **`photographer_bookings`**, **`photographer_admins`**, **`photographer_users`** และ **`photographer_logs`**
-- **Admin User Management & Activity Log:**
-  - ผู้ใช้ที่ล็อกอินสำเร็จจะ sync โปรไฟล์ตัวเองไปที่ `photographer_users/{uid}`
-  - เฉพาะ Admin (`isAdmin === true`) จะเห็นแท็บ `#nav-admin` (`#view-admin`) สำหรับตั้ง/ถอดสิทธิ์ Admin ให้ผู้ใช้รายอื่น (ห้ามถอดสิทธิ์ตัวเองทั้งใน UI และ Rules) และดู `photographer_logs` (100 รายการล่าสุด, append-only)
+- **Firebase Project Sharing:** แชร์ `firebaseConfig` เดียวกับระบบจองห้องประชุม (`bookings`) แต่แยก path เป็น **`photographer_bookings`**, **`photographer_admins`**, **`photographer_disabled`**, **`photographer_users`** และ **`photographer_logs`**
+- **Admin User Management & Activity Log (UX แบบระบบขอหนังสือรับรอง):**
+  - ผู้ใช้ที่ล็อกอินสำเร็จจะ sync โปรไฟล์ตัวเองไปที่ `photographer_users/{uid}` และตรวจ `photographer_disabled/{uid}` (หากถูกปิดใช้งานจะ signOut ทันที)
+  - เฉพาะ Admin (`isAdmin === true`) จะเห็นเมนู `#nav-admin-users` (`#view-admin-users`) สำหรับเปิด `#edit-role-modal` กำหนดบทบาท (`user`/`admin`) และสถานะ (`เปิดใช้งาน`/`ปิดใช้งาน`) ให้ผู้ใช้รายอื่น (ห้ามแก้ตัวเองทั้งใน UI และ Rules) และเมนู `#nav-admin-logs` (`#view-admin-logs`) สำหรับดู/กรอง/ส่งออก CSV จาก `photographer_logs` (200 รายการล่าสุด, append-only)
 - **Auth Gate (PDPA):**
   - แสดง `#auth-overlay` และซ่อน `#app-container` ไว้ก่อน จนกว่า `firebase.auth().onAuthStateChanged` จะยืนยันว่าล็อกอินแล้วและผ่านเงื่อนไขโดเมน
   - ไม่เรียก `setupDatabaseListener()` ก่อนยืนยันตัวตน
