@@ -1404,13 +1404,13 @@ function renderPhotographers() {
                     <img src="${safeImage}" alt="${safeName}" loading="lazy">
                 </div>
                 <div class="room-content">
-                    <div class="card-meta-row" style="justify-content: flex-end;">
+                    <div class="card-meta-row" style="justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px;">
+                        <h4 class="room-title" style="margin: 0;">${safeName}</h4>
                         <span class="card-status ${statusClass}">
                             <span class="status-dot" aria-hidden="true"></span>
                             <span class="status-label">${statusText}</span>
                         </span>
                     </div>
-                    <h4 class="room-title">${safeName}</h4>
 
                     <div class="room-footer">
                         <button type="button" class="btn-book" data-booking-target="${safeName}">
