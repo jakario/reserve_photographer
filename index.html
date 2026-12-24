@@ -266,9 +266,11 @@
                                 <select id="log-filter-event">
                                     <option value="">-- ทั้งหมด --</option>
                                     <option value="login">เข้าสู่ระบบ</option>
+                                    <option value="logout">ออกจากระบบ</option>
                                     <option value="booking_created">จองคิว</option>
                                     <option value="booking_cancelled">ยกเลิกคิว</option>
                                     <option value="role_updated">กำหนดสิทธิ์ผู้ใช้</option>
+                                    <option value="export_csv">ส่งออกไฟล์ CSV</option>
                                 </select>
                             </div>
                             <div class="form-group" style="margin-bottom: 0;">
@@ -289,10 +291,11 @@
                         <table class="schedule-table">
                             <thead>
                                 <tr>
-                                    <th>วัน-เวลา</th>
+                                    <th>วันเวลา</th>
                                     <th>เหตุการณ์</th>
+                                    <th>ผู้ใช้</th>
+                                    <th>อุปกรณ์ / เบราว์เซอร์</th>
                                     <th>รายละเอียด</th>
-                                    <th>ผู้ดำเนินการ</th>
                                 </tr>
                             </thead>
                             <tbody id="admin-logs-tbody">

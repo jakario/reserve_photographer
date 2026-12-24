@@ -115,6 +115,7 @@ let adminUsers = [];
 let adminUidSet = new Set();
 let disabledUidSet = new Set();
 let activityLogs = [];
+let adminLogsError = '';
 let adminUserSearchQuery = '';
 let logFilterUser = '';
 let logFilterEvent = '';
@@ -432,22 +433,61 @@ async function syncCurrentUserProfile(user) {
     }
 }
 
+function getDeviceSummary() {
+    const ua = navigator.userAgent || '';
+    let browser = 'Browser';
+    if (/Edg\//i.test(ua)) browser = 'Edge';
+    else if (/Chrome\//i.test(ua) && !/Edg\//i.test(ua)) browser = 'Chrome';
+    else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = 'Safari';
+    else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+    else if (/Line\//i.test(ua)) browser = 'LINE';
+
+    let os = 'Unknown OS';
+    if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS';
+    else if (/Android/i.test(ua)) os = 'Android';
+    else if (/Windows/i.test(ua)) os = 'Windows';
+    else if (/Mac OS X/i.test(ua)) os = 'macOS';
+    else if (/Linux/i.test(ua)) os = 'Linux';
+
+    return `${browser} / ${os}`;
+}
+
 async function writeActivityLog(action, targetType, targetLabel, detail) {
-    if (!database || !currentUser || !currentUser.uid || !currentUser.email) return;
+    if (!database || !currentUser || !currentUser.uid || !currentUser.email) return false;
+    const deviceTag = getDeviceSummary();
+    const baseDetail = String(detail || '').trim();
+    const combinedDetail = baseDetail
+        ? `${baseDetail} [อุปกรณ์: ${deviceTag}]`
+        : `[อุปกรณ์: ${deviceTag}]`;
+
     try {
         await database.ref('photographer_logs').push({
             action,
             targetType,
             targetLabel: String(targetLabel || '').slice(0, 200),
-            detail: String(detail || '').slice(0, 500),
+            detail: combinedDetail.slice(0, 500),
             actorUid: currentUser.uid,
             actorEmail: currentUser.email,
             actorName: String(currentUser.displayName || currentUser.email).slice(0, 150),
             createdAt: new Date().toISOString()
         });
+        return true;
     } catch (error) {
         console.warn('Unable to write activity log (non-blocking):', error);
+        return false;
     }
+}
+
+function parseLogDetailAndDevice(rawDetail) {
+    const str = String(rawDetail || '');
+    const match = str.match(/\s*\[อุปกรณ์:\s*([^\]]+)\]\s*$/);
+    if (!match) {
+        return { cleanDetail: str, device: '-' };
+    }
+    return {
+        cleanDetail: str.slice(0, match.index).trim(),
+        device: match[1].trim() || '-'
+    };
 }
 
 function formatThaiDateTime(isoStr) {
@@ -459,7 +499,8 @@ function formatThaiDateTime(isoStr) {
         month: 'short',
         day: 'numeric',
         hour: '2-digit',
-        minute: '2-digit'
+        minute: '2-digit',
+        second: '2-digit'
     });
 }
 
@@ -572,10 +613,12 @@ function renderAdminUsers() {
 
 function getLogEventDisplay(action) {
     if (action === 'login') return { badgeClass: 'badge-log-login', label: 'เข้าสู่ระบบ' };
+    if (action === 'logout') return { badgeClass: 'badge-account-disabled', label: 'ออกจากระบบ' };
     if (action === 'booking_created') return { badgeClass: 'badge-log-create', label: 'จองคิว' };
     if (action === 'booking_cancelled') return { badgeClass: 'badge-log-cancel', label: 'ยกเลิกคิว' };
     if (action === 'role_updated' || action === 'admin_granted') return { badgeClass: 'badge-log-role', label: 'กำหนดสิทธิ์ผู้ใช้' };
     if (action === 'admin_revoked') return { badgeClass: 'badge-log-cancel', label: 'ถอดสิทธิ์ Admin' };
+    if (action === 'export_csv') return { badgeClass: 'badge-log-login', label: 'ส่งออกไฟล์ CSV' };
     return { badgeClass: 'badge-log-create', label: 'ทำรายการ' };
 }
 
@@ -638,12 +681,24 @@ function renderAdminLogs() {
     if (!adminLogsTbody) return;
     adminLogsTbody.innerHTML = '';
 
+    if (adminLogsError) {
+        adminLogsTbody.innerHTML = `
+            <tr>
+                <td colspan="5" style="text-align: center; padding: 28px; color: #DC2626;">
+                    ${escapeHtml(adminLogsError)}
+                </td>
+            </tr>
+        `;
+        if (logsPaginationControls) logsPaginationControls.innerHTML = '';
+        return;
+    }
+
     const filteredLogs = getFilteredLogs();
     if (filteredLogs.length === 0) {
         adminLogsTbody.innerHTML = `
             <tr>
-                <td colspan="4" style="text-align: center; padding: 28px; color: var(--text-muted);">
-                    ไม่พบประวัติการใช้งานตามเงื่อนไขที่เลือก
+                <td colspan="5" style="text-align: center; padding: 28px; color: var(--text-muted);">
+                    ไม่พบประวัติการเข้าใช้งาน
                 </td>
             </tr>
         `;
@@ -659,17 +714,19 @@ function renderAdminLogs() {
 
     pageLogs.forEach((log) => {
         const eventInfo = getLogEventDisplay(log.action);
+        const { cleanDetail, device } = parseLogDetailAndDevice(log.detail);
         const tr = document.createElement('tr');
         tr.innerHTML = `
-            <td style="white-space: nowrap; font-size: 0.85rem; color: var(--text-muted);">${escapeHtml(formatThaiDateTime(log.createdAt))}</td>
+            <td style="white-space: nowrap; font-size: 0.84rem; color: var(--text-muted); font-variant-numeric: tabular-nums;">${escapeHtml(formatThaiDateTime(log.createdAt))}</td>
             <td><span class="badge-log ${eventInfo.badgeClass}">${escapeHtml(eventInfo.label)}</span></td>
-            <td>
-                <div style="font-weight: 600; color: var(--text-main);">${escapeHtml(log.targetLabel || '-')}</div>
-                ${log.detail ? `<div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 2px;">${escapeHtml(log.detail)}</div>` : ''}
-            </td>
             <td>
                 <div style="font-weight: 500; color: var(--primary);">${escapeHtml(log.actorName || '-')}</div>
                 <div style="font-size: 0.78rem; color: var(--text-muted);">${escapeHtml(log.actorEmail || '')}</div>
+            </td>
+            <td style="white-space: nowrap; font-size: 0.82rem; color: var(--text-muted);">${escapeHtml(device)}</td>
+            <td>
+                <div style="font-weight: 600; color: var(--text-main);">${escapeHtml(log.targetLabel || '-')}</div>
+                ${cleanDetail ? `<div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 2px;">${escapeHtml(cleanDetail)}</div>` : ''}
             </td>
         `;
         adminLogsTbody.appendChild(tr);
@@ -694,16 +751,18 @@ function exportLogsCsv() {
         return;
     }
 
-    const headers = ['วัน-เวลา', 'เหตุการณ์', 'รายการ', 'รายละเอียด', 'ผู้ดำเนินการ', 'อีเมล'];
+    const headers = ['วัน-เวลา', 'เหตุการณ์', 'ผู้ดำเนินการ', 'อีเมล', 'อุปกรณ์ / เบราว์เซอร์', 'รายการ', 'รายละเอียด'];
     const rows = filteredLogs.map((log) => {
         const eventInfo = getLogEventDisplay(log.action);
+        const { cleanDetail, device } = parseLogDetailAndDevice(log.detail);
         return [
             formatThaiDateTime(log.createdAt),
             eventInfo.label,
-            log.targetLabel || '-',
-            log.detail || '',
             log.actorName || '-',
-            log.actorEmail || ''
+            log.actorEmail || '',
+            device,
+            log.targetLabel || '-',
+            cleanDetail
         ].map(escapeCsvCell).join(',');
     });
 
@@ -717,6 +776,7 @@ function exportLogsCsv() {
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+    writeActivityLog('export_csv', 'log', 'ส่งออกประวัติการใช้งาน (CSV)', `จำนวน ${filteredLogs.length} รายการ`);
     showToast(`ส่งออกไฟล์ CSV จำนวน ${filteredLogs.length} รายการสำเร็จ`);
 }
 
@@ -860,7 +920,9 @@ function setupAdminListeners() {
 
     const logsRef = database.ref('photographer_logs').limitToLast(200);
     logsRef.off();
+    adminLogsError = '';
     logsRef.on('value', (snapshot) => {
+        adminLogsError = '';
         const data = snapshot.val();
         activityLogs = [];
         if (data) {
@@ -871,6 +933,10 @@ function setupAdminListeners() {
         renderAdminLogs();
     }, (error) => {
         console.warn('Admin logs read error:', error);
+        adminLogsError = isPermissionOrAuthError(error)
+            ? 'ไม่สามารถอ่านข้อมูล Log ได้ (PERMISSION_DENIED) — กรุณาตรวจสอบว่าได้ Merge กฎของโหนด "photographer_logs" ใน Firebase Console > Realtime Database > Rules แล้ว'
+            : 'เกิดข้อผิดพลาดในการโหลดประวัติการใช้งาน กรุณาลองรีเฟรชหน้าเว็บ';
+        renderAdminLogs();
     });
 }
 
@@ -977,6 +1043,7 @@ function clearSessionAndDom() {
     adminUidSet.clear();
     disabledUidSet.clear();
     activityLogs = [];
+    adminLogsError = '';
     adminUserSearchQuery = '';
     logFilterUser = '';
     logFilterEvent = '';
@@ -1090,6 +1157,11 @@ async function handleGoogleLogin() {
 
 async function handleLogout() {
     preserveAuthErrorOnNextSignOut = false;
+
+    if (currentUser) {
+        await writeActivityLog('logout', 'auth', currentUser.displayName || currentUser.email, `ออกจากระบบ: ${currentUser.email}`);
+    }
+
     try {
         localStorage.removeItem('photographer_bookings_data');
         sessionStorage.removeItem('logged_session_uid');
@@ -1206,8 +1278,10 @@ function initAuth() {
 
         try {
             if (sessionStorage.getItem('logged_session_uid') !== user.uid) {
-                sessionStorage.setItem('logged_session_uid', user.uid);
-                writeActivityLog('login', 'auth', user.displayName || user.email, `เข้าสู่ระบบด้วย ${user.email}`);
+                const logged = await writeActivityLog('login', 'auth', user.displayName || user.email, `เข้าสู่ระบบด้วย ${user.email}`);
+                if (logged) {
+                    sessionStorage.setItem('logged_session_uid', user.uid);
+                }
             }
         } catch (e) {
             // sessionStorage may be unavailable in restricted contexts
