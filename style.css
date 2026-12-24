@@ -104,7 +104,8 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .logo h1 {
-    font-size: 1.35rem;
+    font-size: 1.05rem;
+    line-height: 1.25;
     letter-spacing: -0.02em;
     color: var(--text-main);
 }
