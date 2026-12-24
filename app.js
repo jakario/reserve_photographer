@@ -436,11 +436,12 @@ async function syncCurrentUserProfile(user) {
 function getDeviceSummary() {
     const ua = navigator.userAgent || '';
     let browser = 'Browser';
-    if (/Edg\//i.test(ua)) browser = 'Edge';
-    else if (/Chrome\//i.test(ua) && !/Edg\//i.test(ua)) browser = 'Chrome';
-    else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = 'Safari';
-    else if (/Firefox\//i.test(ua)) browser = 'Firefox';
-    else if (/Line\//i.test(ua)) browser = 'LINE';
+    if (/Line\//i.test(ua)) browser = 'LINE';
+    else if (/SamsungBrowser\//i.test(ua)) browser = 'Samsung Internet';
+    else if (/Edg\/|EdgiOS\/|EdgA\//i.test(ua)) browser = 'Edge';
+    else if (/CriOS\/|Chrome\//i.test(ua)) browser = 'Chrome';
+    else if (/FxiOS\/|Firefox\//i.test(ua)) browser = 'Firefox';
+    else if (/Safari\//i.test(ua)) browser = 'Safari';
 
     let os = 'Unknown OS';
     if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS';
