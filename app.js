@@ -1396,8 +1396,6 @@ function renderPhotographers() {
             : 'ว่างพร้อมรับงาน';
 
         const safeName = escapeHtml(p.name);
-        const safeCategory = escapeHtml(p.category);
-        const safeIcon = escapeHtml(p.icon);
         const safeImage = escapeHtml(p.image);
 
         const cardHTML = `
@@ -1406,11 +1404,7 @@ function renderPhotographers() {
                     <img src="${safeImage}" alt="${safeName}" loading="lazy">
                 </div>
                 <div class="room-content">
-                    <div class="card-meta-row">
-                        <span class="card-category">
-                            <span class="material-symbols-rounded" aria-hidden="true">${safeIcon}</span>
-                            <span>${safeCategory}</span>
-                        </span>
+                    <div class="card-meta-row" style="justify-content: flex-end;">
                         <span class="card-status ${statusClass}">
                             <span class="status-dot" aria-hidden="true"></span>
                             <span class="status-label">${statusText}</span>
@@ -1803,7 +1797,7 @@ function syncModalFieldsForTarget(targetName) {
 
     if (p) {
         if (modalServiceName) modalServiceName.textContent = `จองคิว: ${p.name}`;
-        if (modalServiceDesc) modalServiceDesc.textContent = `${p.category} | กรอกข้อมูลรายละเอียดงาน สถานที่ และเวลาที่ต้องการ`;
+        if (modalServiceDesc) modalServiceDesc.textContent = 'กรอกข้อมูลรายละเอียดงาน สถานที่ และเวลาที่ต้องการ';
         if (serviceTypeSelect) serviceTypeSelect.value = p.defaultService;
         if (equipmentGroup) equipmentGroup.style.display = 'none';
         if (equipmentInput) equipmentInput.required = false;
