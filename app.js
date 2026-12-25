@@ -268,6 +268,7 @@ const btnAddBooking = document.getElementById('btn-add-booking');
 
 const themeToggle = document.getElementById('theme-toggle');
 const serviceGrid = document.getElementById('service-grid');
+const photographerTeamSection = document.getElementById('photographer-team-section');
 const otherServicesGrid = document.getElementById('other-services-grid');
 const modalOverlay = document.getElementById('booking-modal');
 const closeModalBtn = document.getElementById('close-modal');
@@ -526,6 +527,9 @@ function updateUserProfileUI(user, adminFlag, prFlag) {
     }
 
     const isStaff = Boolean(adminFlag || prFlag);
+    if (photographerTeamSection) {
+        photographerTeamSection.style.display = isStaff ? 'block' : 'none';
+    }
     if (navRequestsLabel) {
         navRequestsLabel.textContent = isStaff ? 'คิวรอมอบหมาย' : 'คำขอของฉัน';
     }
@@ -1241,6 +1245,7 @@ function clearSessionAndDom() {
     if (logsPaginationControls) logsPaginationControls.innerHTML = '';
     if (serviceGrid) serviceGrid.innerHTML = '';
     if (otherServicesGrid) otherServicesGrid.innerHTML = '';
+    if (photographerTeamSection) photographerTeamSection.style.display = 'none';
     if (notiBadge) notiBadge.style.display = 'none';
     if (navRequestsBadge) navRequestsBadge.style.display = 'none';
     if (notiDropdown) notiDropdown.style.display = 'none';
@@ -1625,10 +1630,17 @@ function renderPhotographers() {
     }
 }
 
-// Render Read-only Photographer Status Strip (3 Photographers today)
+// Render Read-only Photographer Status Strip (PR & Admin only)
 function renderOtherServices() {
     if (!otherServicesGrid) return;
     otherServicesGrid.innerHTML = '';
+
+    if (!canManageQueue()) {
+        if (photographerTeamSection) photographerTeamSection.style.display = 'none';
+        return;
+    }
+
+    if (photographerTeamSection) photographerTeamSection.style.display = 'block';
 
     photographers.forEach(p => {
         const todayJobs = getPhotographerTodayJobs(p.name);
