@@ -72,28 +72,39 @@ const photographers = [
     }
 ];
 
-// Additional Services Data (Equipment & Studio)
-const otherServices = [
+// 3 Request Service Cards (Requesters choose service type; PR Staff assigns photographer)
+const requestServices = [
+    {
+        id: "photographer",
+        name: "รอมอบหมายช่างภาพ",
+        displayTitle: "ขอจองช่างภาพ",
+        category: "ช่างภาพ",
+        defaultService: "ภาพนิ่ง (Photo)",
+        icon: "photo_camera",
+        description: "ส่งคำขอจองช่างภาพ (ภาพนิ่ง / วิดีโอ / ครบวงจร) กลุ่มประชาสัมพันธ์จะมอบหมายช่างภาพที่เหมาะสมให้",
+        buttonText: "ส่งคำขอจองช่างภาพ",
+        image: "https://images.unsplash.com/photo-1516035069371-29a1b244cc32?auto=format&fit=crop&w=800&q=80"
+    },
     {
         id: "equipment",
         name: "จองอุปกรณ์",
+        displayTitle: "จองอุปกรณ์",
         category: "ยืม-คืนอุปกรณ์",
         defaultService: "จองอุปกรณ์",
         icon: "inventory_2",
-        tag: "อุปกรณ์โสตฯ",
-        description: "จองยืมอุปกรณ์ถ่ายภาพ วิดีโอ ไมโครโฟน ขาตั้งกล้อง และไฟส่องสว่าง (โปรดระบุรายการอุปกรณ์ที่ต้องการ)",
-        buttonText: "จองอุปกรณ์",
+        description: "ส่งคำขอยืมอุปกรณ์โสตฯ พร้อมระบุรายการอุปกรณ์ รอการยืนยันจากกลุ่มประชาสัมพันธ์",
+        buttonText: "ส่งคำขอจองอุปกรณ์",
         image: "https://images.unsplash.com/photo-1516961642265-531546e84af2?auto=format&fit=crop&w=800&q=80"
     },
     {
         id: "studio",
         name: "ห้องสตูดิโอ",
+        displayTitle: "จองห้องสตูดิโอ ทำสื่อประชาสัมพันธ์",
         category: "สตูดิโอ",
         defaultService: "ห้องสตูดิโอ ทำสื่อประชาสัมพันธ์",
         icon: "photo_camera_front",
-        tag: "ทำสื่อประชาสัมพันธ์",
-        description: "จองห้องสตูดิโอสำหรับถ่ายภาพนิ่ง บันทึกวิดีโอ ไลฟ์สด และผลิตสื่อประชาสัมพันธ์ขององค์กร",
-        buttonText: "จองห้องสตูดิโอ",
+        description: "ส่งคำขอใช้ห้องสตูดิโอสำหรับถ่ายภาพ บันทึกวิดีโอ และผลิตสื่อประชาสัมพันธ์ รอการยืนยันจากกลุ่มประชาสัมพันธ์",
+        buttonText: "ส่งคำขอจองห้องสตูดิโอ",
         image: "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?auto=format&fit=crop&w=800&q=80"
     }
 ];
@@ -102,17 +113,22 @@ const otherServices = [
 let bookings = [];
 let searchQuery = "";
 let selectedPhotographerFilter = "all";
+let selectedRequestStatusFilter = "pending";
 let currentPage = 1;
 const rowsPerPage = 10;
 let hasInitializedRealtime = false;
 let knownBookingKeys = new Set();
+let previousBookingStates = new Map();
 let currentUser = null;
 let isAdmin = false;
+let isPrStaff = false;
 let pendingCancelKey = null;
+let pendingReviewKey = null;
 let pendingEditRoleUid = null;
 let preserveAuthErrorOnNextSignOut = false;
 let adminUsers = [];
 let adminUidSet = new Set();
+let prStaffUidSet = new Set();
 let disabledUidSet = new Set();
 let activityLogs = [];
 let adminLogsError = '';
@@ -195,9 +211,40 @@ function updateBookingDateDisplay() {
         : 'เลือกวันที่ (วัน เดือน ปี)';
 }
 
+function canManageQueue() {
+    return isAdmin === true || isPrStaff === true;
+}
+
+function getBookingStatus(booking) {
+    if (!booking || !booking.status) return 'approved';
+    return booking.status;
+}
+
+function getApprovedBookings() {
+    return bookings.filter(b => getBookingStatus(b) === 'approved');
+}
+
+function isPhotographerRequest(booking) {
+    if (!booking) return false;
+    if (booking.requestType === 'photographer') return true;
+    const pName = booking.photographer || booking.photographerName || '';
+    return pName === 'รอมอบหมายช่างภาพ' || photographers.some(p => p.name === pName);
+}
+
+function findOverlapForTarget(targetName, date, startTime, endTime, excludeKey = null) {
+    if (!targetName || targetName === 'จองอุปกรณ์' || targetName === 'รอมอบหมายช่างภาพ') return null;
+    return getApprovedBookings().find(b => {
+        if (excludeKey && b.key === excludeKey) return false;
+        const bPhotographer = b.photographer || b.photographerName || '';
+        if (bPhotographer !== targetName) return false;
+        if (b.date !== date) return false;
+        return (startTime < b.endTime) && (endTime > b.startTime);
+    }) || null;
+}
+
 function canCancelBooking(booking) {
     if (!currentUser || !booking || !booking.key) return false;
-    if (isAdmin === true) return true;
+    if (canManageQueue()) return true;
     return Boolean(booking.ownerUid && booking.ownerUid === currentUser.uid);
 }
 
@@ -221,6 +268,7 @@ const btnAddBooking = document.getElementById('btn-add-booking');
 
 const themeToggle = document.getElementById('theme-toggle');
 const serviceGrid = document.getElementById('service-grid');
+const photographerTeamSection = document.getElementById('photographer-team-section');
 const otherServicesGrid = document.getElementById('other-services-grid');
 const modalOverlay = document.getElementById('booking-modal');
 const closeModalBtn = document.getElementById('close-modal');
@@ -243,13 +291,49 @@ const globalSearch = document.getElementById('global-search');
 
 // Views & Navigation
 const navBook = document.getElementById('nav-book');
+const navRequests = document.getElementById('nav-requests');
+const navRequestsLabel = document.getElementById('nav-requests-label');
+const navRequestsBadge = document.getElementById('nav-requests-badge');
 const navSchedule = document.getElementById('nav-schedule');
 const navAdminUsers = document.getElementById('nav-admin-users');
 const navAdminLogs = document.getElementById('nav-admin-logs');
 const viewBooking = document.getElementById('view-booking');
+const viewRequests = document.getElementById('view-requests');
 const viewSchedule = document.getElementById('view-schedule');
 const viewAdminUsers = document.getElementById('view-admin-users');
 const viewAdminLogs = document.getElementById('view-admin-logs');
+
+const requestsViewTitle = document.getElementById('requests-view-title');
+const requestsViewDesc = document.getElementById('requests-view-desc');
+const requestsTbody = document.getElementById('requests-tbody');
+const btnAddRequest = document.getElementById('btn-add-request');
+
+const btnNotifications = document.getElementById('btn-notifications');
+const notiBadge = document.getElementById('noti-badge');
+const notiDropdown = document.getElementById('noti-dropdown');
+const notiList = document.getElementById('noti-list');
+const btnNotiOpenRequests = document.getElementById('btn-noti-open-requests');
+
+const prReviewModal = document.getElementById('pr-review-modal');
+const closePrReviewModalBtn = document.getElementById('close-pr-review-modal');
+const dismissPrReviewModalBtn = document.getElementById('dismiss-pr-review-modal');
+const prReviewModalTitle = document.getElementById('pr-review-modal-title');
+const prReviewTitle = document.getElementById('pr-review-title');
+const prReviewType = document.getElementById('pr-review-type');
+const prReviewEquipmentRow = document.getElementById('pr-review-equipment-row');
+const prReviewEquipment = document.getElementById('pr-review-equipment');
+const prReviewDatetime = document.getElementById('pr-review-datetime');
+const prReviewLocation = document.getElementById('pr-review-location');
+const prReviewRequester = document.getElementById('pr-review-requester');
+const prReviewNotesRow = document.getElementById('pr-review-notes-row');
+const prReviewNotes = document.getElementById('pr-review-notes');
+const prAssignGroup = document.getElementById('pr-assign-group');
+const prAssignPhotographer = document.getElementById('pr-assign-photographer');
+const prConflictWarning = document.getElementById('pr-conflict-warning');
+const prCancelReason = document.getElementById('pr-cancel-reason');
+const btnPrApprove = document.getElementById('btn-pr-approve');
+const btnPrReject = document.getElementById('btn-pr-reject');
+
 const adminUserSearch = document.getElementById('admin-user-search');
 const adminStatsBadges = document.getElementById('admin-stats-badges');
 const adminUsersTbody = document.getElementById('admin-users-tbody');
@@ -287,15 +371,20 @@ function switchView(viewName) {
     const target = (isAdminView && !isAdmin) ? 'booking' : viewName;
 
     if (navBook) navBook.classList.toggle('active', target === 'booking');
+    if (navRequests) navRequests.classList.toggle('active', target === 'requests');
     if (navSchedule) navSchedule.classList.toggle('active', target === 'schedule');
     if (navAdminUsers) navAdminUsers.classList.toggle('active', target === 'admin-users');
     if (navAdminLogs) navAdminLogs.classList.toggle('active', target === 'admin-logs');
 
     if (viewBooking) viewBooking.style.display = target === 'booking' ? 'block' : 'none';
+    if (viewRequests) viewRequests.style.display = target === 'requests' ? 'block' : 'none';
     if (viewSchedule) viewSchedule.style.display = target === 'schedule' ? 'block' : 'none';
     if (viewAdminUsers) viewAdminUsers.style.display = target === 'admin-users' ? 'block' : 'none';
     if (viewAdminLogs) viewAdminLogs.style.display = target === 'admin-logs' ? 'block' : 'none';
 
+    if (notiDropdown) notiDropdown.style.display = 'none';
+
+    if (target === 'requests') renderRequests();
     if (target === 'schedule') renderSchedule();
     if (target === 'admin-users') renderAdminUsers();
     if (target === 'admin-logs') renderAdminLogs();
@@ -310,6 +399,19 @@ if (navBook && navSchedule && viewBooking && viewSchedule) {
     navSchedule.addEventListener('click', (e) => {
         e.preventDefault();
         switchView('schedule');
+    });
+}
+
+if (navRequests) {
+    navRequests.addEventListener('click', (e) => {
+        e.preventDefault();
+        switchView('requests');
+    });
+}
+
+if (btnAddRequest) {
+    btnAddRequest.addEventListener('click', () => {
+        window.openBookingModal('รอมอบหมายช่างภาพ');
     });
 }
 
@@ -395,7 +497,7 @@ function updateAuthDomainHint() {
     }
 }
 
-function updateUserProfileUI(user, adminFlag) {
+function updateUserProfileUI(user, adminFlag, prFlag) {
     if (userProfile) userProfile.style.display = 'flex';
     if (userAvatar) {
         userAvatar.src = (user && user.photoURL) ? user.photoURL : DEFAULT_AVATAR_URL;
@@ -407,14 +509,37 @@ function updateUserProfileUI(user, adminFlag) {
         userEmailEl.textContent = (user && user.email) ? user.email : '';
     }
     if (userRoleBadge) {
-        userRoleBadge.textContent = adminFlag ? 'ผู้ดูแลระบบ' : 'ผู้ใช้งาน';
+        if (adminFlag) {
+            userRoleBadge.textContent = 'ผู้ดูแลระบบ';
+        } else if (prFlag) {
+            userRoleBadge.textContent = 'จนท. ประชาสัมพันธ์';
+        } else {
+            userRoleBadge.textContent = 'ผู้ใช้งาน';
+        }
         userRoleBadge.classList.toggle('is-admin', Boolean(adminFlag));
+        userRoleBadge.classList.toggle('is-pr', Boolean(!adminFlag && prFlag));
     }
     if (navAdminUsers) {
         navAdminUsers.style.display = adminFlag ? '' : 'none';
     }
     if (navAdminLogs) {
         navAdminLogs.style.display = adminFlag ? '' : 'none';
+    }
+
+    const isStaff = Boolean(adminFlag || prFlag);
+    if (photographerTeamSection) {
+        photographerTeamSection.style.display = isStaff ? 'block' : 'none';
+    }
+    if (navRequestsLabel) {
+        navRequestsLabel.textContent = isStaff ? 'คิวรอมอบหมาย' : 'คำขอของฉัน';
+    }
+    if (requestsViewTitle) {
+        requestsViewTitle.textContent = isStaff ? 'คิวคำขอรอมอบหมาย & พิจารณาอนุมัติ' : 'ติดตามสถานะคำขอของฉัน';
+    }
+    if (requestsViewDesc) {
+        requestsViewDesc.textContent = isStaff
+            ? 'ตรวจสอบคำขอจากผู้ใช้งาน เลือกมอบหมายช่างภาพ อนุมัติลงปฏิทินงาน หรือยกเลิกงานพร้อมระบุเหตุผล'
+            : 'ติดตามสถานะคำขอจองที่ส่งไปยังกลุ่มประชาสัมพันธ์ (รอดำเนินการ / อนุมัติแล้ว / ยกเลิก)';
     }
 }
 
@@ -535,18 +660,20 @@ function renderAdminUsers() {
     });
 
     const allUsers = Array.from(mergedMap.values()).sort((a, b) => {
-        const aIsAdmin = adminUidSet.has(a.uid) ? 1 : 0;
-        const bIsAdmin = adminUidSet.has(b.uid) ? 1 : 0;
-        if (aIsAdmin !== bIsAdmin) return bIsAdmin - aIsAdmin;
+        const aRank = adminUidSet.has(a.uid) ? 2 : (prStaffUidSet.has(a.uid) ? 1 : 0);
+        const bRank = adminUidSet.has(b.uid) ? 2 : (prStaffUidSet.has(b.uid) ? 1 : 0);
+        if (aRank !== bRank) return bRank - aRank;
         return String(b.lastLoginAt || '').localeCompare(String(a.lastLoginAt || ''));
     });
 
     if (adminStatsBadges) {
         const totalAdmins = allUsers.filter(u => adminUidSet.has(u.uid)).length;
+        const totalPrStaff = allUsers.filter(u => !adminUidSet.has(u.uid) && prStaffUidSet.has(u.uid)).length;
         const totalDisabled = allUsers.filter(u => disabledUidSet.has(u.uid)).length;
         adminStatsBadges.innerHTML = `
             <span class="badge-service">ผู้ใช้ทั้งหมด ${escapeHtml(allUsers.length)} คน</span>
             <span class="user-role-badge is-admin">ผู้ดูแลระบบ ${escapeHtml(totalAdmins)} คน</span>
+            <span class="user-role-badge is-pr">จนท. ประชาสัมพันธ์ ${escapeHtml(totalPrStaff)} คน</span>
             ${totalDisabled > 0 ? `<span class="badge-log badge-account-disabled">ปิดใช้งาน ${escapeHtml(totalDisabled)} คน</span>` : ''}
         `;
     }
@@ -572,6 +699,7 @@ function renderAdminUsers() {
 
     filteredUsers.forEach((u) => {
         const userIsAdmin = adminUidSet.has(u.uid);
+        const userIsPr = !userIsAdmin && prStaffUidSet.has(u.uid);
         const userIsDisabled = disabledUidSet.has(u.uid);
         const isSelf = currentUser && u.uid === currentUser.uid;
         const safeUid = escapeHtml(u.uid);
@@ -580,9 +708,12 @@ function renderAdminUsers() {
         const safeAvatar = escapeHtml(u.photoURL || DEFAULT_AVATAR_URL);
         const safeLastLogin = escapeHtml(formatThaiDateTime(u.lastLoginAt));
 
-        const roleBadgeHTML = userIsAdmin
-            ? `<span class="user-role-badge is-admin">ผู้ดูแลระบบ</span>`
-            : `<span class="user-role-badge">ผู้ใช้งาน</span>`;
+        let roleBadgeHTML = `<span class="user-role-badge">ผู้ใช้งาน</span>`;
+        if (userIsAdmin) {
+            roleBadgeHTML = `<span class="user-role-badge is-admin">ผู้ดูแลระบบ</span>`;
+        } else if (userIsPr) {
+            roleBadgeHTML = `<span class="user-role-badge is-pr">จนท. ประชาสัมพันธ์</span>`;
+        }
 
         const statusBadgeHTML = userIsDisabled
             ? `<span class="badge-log badge-account-disabled">ปิดใช้งาน</span>`
@@ -615,8 +746,10 @@ function renderAdminUsers() {
 function getLogEventDisplay(action) {
     if (action === 'login') return { badgeClass: 'badge-log-login', label: 'เข้าสู่ระบบ' };
     if (action === 'logout') return { badgeClass: 'badge-account-disabled', label: 'ออกจากระบบ' };
-    if (action === 'booking_created') return { badgeClass: 'badge-log-create', label: 'จองคิว' };
-    if (action === 'booking_cancelled') return { badgeClass: 'badge-log-cancel', label: 'ยกเลิกคิว' };
+    if (action === 'booking_created') return { badgeClass: 'badge-log-create', label: 'ส่งคำขอจอง' };
+    if (action === 'booking_approved') return { badgeClass: 'badge-log-create', label: 'อนุมัติ / มอบหมายงาน' };
+    if (action === 'booking_rejected') return { badgeClass: 'badge-log-cancel', label: 'ไม่อนุมัติ / ยกเลิกงาน' };
+    if (action === 'booking_cancelled') return { badgeClass: 'badge-log-cancel', label: 'ลบคิวจอง' };
     if (action === 'role_updated' || action === 'admin_granted') return { badgeClass: 'badge-log-role', label: 'กำหนดสิทธิ์ผู้ใช้' };
     if (action === 'admin_revoked') return { badgeClass: 'badge-log-cancel', label: 'ถอดสิทธิ์ Admin' };
     if (action === 'export_csv') return { badgeClass: 'badge-log-login', label: 'ส่งออกไฟล์ CSV' };
@@ -792,7 +925,11 @@ function openEditRoleModal(targetUid) {
 
     if (editRoleTargetName) editRoleTargetName.textContent = targetUser.displayName || targetUser.email || targetUid;
     if (editRoleTargetEmail) editRoleTargetEmail.textContent = targetUser.email || `UID: ${targetUid}`;
-    if (editRoleSelect) editRoleSelect.value = adminUidSet.has(targetUid) ? 'admin' : 'user';
+    if (editRoleSelect) {
+        if (adminUidSet.has(targetUid)) editRoleSelect.value = 'admin';
+        else if (prStaffUidSet.has(targetUid)) editRoleSelect.value = 'pr';
+        else editRoleSelect.value = 'user';
+    }
     if (editRoleActiveCheckbox) editRoleActiveCheckbox.checked = !disabledUidSet.has(targetUid);
 
     if (editRoleModal) editRoleModal.classList.add('active');
@@ -822,6 +959,8 @@ async function handleSaveUserRole(e) {
     const nextRole = editRoleSelect ? editRoleSelect.value : 'user';
     const nextIsActive = editRoleActiveCheckbox ? editRoleActiveCheckbox.checked : true;
     const grantAdmin = nextRole === 'admin';
+    const grantPr = nextRole === 'pr';
+    const roleLabelThai = grantAdmin ? 'ผู้ดูแลระบบ' : (grantPr ? 'จนท. ประชาสัมพันธ์' : 'ผู้ใช้งานทั่วไป');
 
     const targetUser = adminUsers.find(u => u.uid === targetUid);
     const targetLabel = targetUser
@@ -838,6 +977,7 @@ async function handleSaveUserRole(e) {
         const logKey = database.ref('photographer_logs').push().key;
         const updates = {};
         updates[`photographer_admins/${targetUid}`] = grantAdmin ? true : null;
+        updates[`photographer_pr_staff/${targetUid}`] = grantPr ? true : null;
         updates[`photographer_disabled/${targetUid}`] = nextIsActive ? null : true;
 
         if (logKey) {
@@ -845,7 +985,7 @@ async function handleSaveUserRole(e) {
                 action: 'role_updated',
                 targetType: 'user',
                 targetLabel: String(targetLabel).slice(0, 200),
-                detail: `บทบาท: ${grantAdmin ? 'ผู้ดูแลระบบ' : 'ผู้ใช้งาน'} • สถานะ: ${nextIsActive ? 'เปิดใช้งาน' : 'ปิดใช้งาน'}`,
+                detail: `บทบาท: ${roleLabelThai} • สถานะ: ${nextIsActive ? 'เปิดใช้งาน' : 'ปิดใช้งาน'} [อุปกรณ์: ${getDeviceSummary()}]`,
                 actorUid: currentUser.uid,
                 actorEmail: currentUser.email,
                 actorName: String(currentUser.displayName || currentUser.email).slice(0, 150),
@@ -902,6 +1042,21 @@ function setupAdminListeners() {
         renderAdminUsers();
     }, (error) => {
         console.warn('Admin list read error:', error);
+    });
+
+    const prStaffRef = database.ref('photographer_pr_staff');
+    prStaffRef.off();
+    prStaffRef.on('value', (snapshot) => {
+        const data = snapshot.val();
+        prStaffUidSet = new Set();
+        if (data) {
+            Object.keys(data).forEach((uid) => {
+                if (data[uid] === true) prStaffUidSet.add(uid);
+            });
+        }
+        renderAdminUsers();
+    }, (error) => {
+        console.warn('PR staff list read error:', error);
     });
 
     const disabledRef = database.ref('photographer_disabled');
@@ -1026,12 +1181,24 @@ async function checkAdminStatus(uid) {
     }
 }
 
+async function checkPrStaffStatus(uid) {
+    if (!database || !uid) return false;
+    try {
+        const snapshot = await database.ref(`photographer_pr_staff/${uid}`).once('value');
+        return snapshot.val() === true;
+    } catch (error) {
+        console.warn('Unable to verify PR staff status, defaulting to false:', error);
+        return false;
+    }
+}
+
 function clearSessionAndDom() {
     if (database) {
         try {
             database.ref('photographer_bookings').off();
             database.ref('photographer_users').off();
             database.ref('photographer_admins').off();
+            database.ref('photographer_pr_staff').off();
             database.ref('photographer_disabled').off();
             database.ref('photographer_logs').off();
         } catch (e) {
@@ -1042,6 +1209,7 @@ function clearSessionAndDom() {
     bookings = [];
     adminUsers = [];
     adminUidSet.clear();
+    prStaffUidSet.clear();
     disabledUidSet.clear();
     activityLogs = [];
     adminLogsError = '';
@@ -1052,10 +1220,13 @@ function clearSessionAndDom() {
     logFilterTo = '';
     logsCurrentPage = 1;
     knownBookingKeys.clear();
+    previousBookingStates.clear();
     hasInitializedRealtime = false;
     currentUser = null;
     isAdmin = false;
+    isPrStaff = false;
     pendingCancelKey = null;
+    pendingReviewKey = null;
     pendingEditRoleUid = null;
     searchQuery = '';
     currentPage = 1;
@@ -1067,12 +1238,18 @@ function clearSessionAndDom() {
     if (logFilterFromInput) logFilterFromInput.value = '';
     if (logFilterToInput) logFilterToInput.value = '';
     if (scheduleTbody) scheduleTbody.innerHTML = '';
+    if (requestsTbody) requestsTbody.innerHTML = '';
     if (adminUsersTbody) adminUsersTbody.innerHTML = '';
     if (adminLogsTbody) adminLogsTbody.innerHTML = '';
     if (adminStatsBadges) adminStatsBadges.innerHTML = '';
     if (logsPaginationControls) logsPaginationControls.innerHTML = '';
     if (serviceGrid) serviceGrid.innerHTML = '';
     if (otherServicesGrid) otherServicesGrid.innerHTML = '';
+    if (photographerTeamSection) photographerTeamSection.style.display = 'none';
+    if (notiBadge) notiBadge.style.display = 'none';
+    if (navRequestsBadge) navRequestsBadge.style.display = 'none';
+    if (notiDropdown) notiDropdown.style.display = 'none';
+    if (notiList) notiList.innerHTML = '';
     if (navAdminUsers) navAdminUsers.style.display = 'none';
     if (navAdminLogs) navAdminLogs.style.display = 'none';
     switchView('booking');
@@ -1100,6 +1277,7 @@ function clearSessionAndDom() {
     closeBookingModal();
     closeCancelConfirmModal();
     closeEditRoleModal();
+    closePrReviewModal();
 
     if (appContainer) appContainer.style.display = 'none';
     if (authOverlay) authOverlay.style.display = 'flex';
@@ -1273,8 +1451,15 @@ function initAuth() {
         // Authenticated and allowed
         setAuthLoading(true);
         currentUser = user;
-        isAdmin = await checkAdminStatus(user.uid);
-        updateUserProfileUI(user, isAdmin);
+        const [adminResult, prResult] = await Promise.all([
+            checkAdminStatus(user.uid),
+            checkPrStaffStatus(user.uid)
+        ]);
+        isAdmin = adminResult;
+        isPrStaff = prResult;
+        selectedRequestStatusFilter = canManageQueue() ? 'pending' : 'all';
+        syncRequestFilterChipsUI();
+        updateUserProfileUI(user, isAdmin, isPrStaff);
         syncCurrentUserProfile(user);
 
         try {
@@ -1375,47 +1560,63 @@ function setupCalendarDelegation() {
     });
 }
 
-// Helper: Check if a photographer/service has jobs today
+// Helper: Check if a photographer/service has approved jobs today
 function getPhotographerTodayJobs(photographerName) {
     const todayStr = getLocalTodayStr();
-    return bookings.filter(b => (b.photographer === photographerName || b.photographerName === photographerName) && b.date === todayStr);
+    return getApprovedBookings().filter(b => (b.photographer === photographerName || b.photographerName === photographerName) && b.date === todayStr);
 }
 
-// Render 3 Photographers Cards
+// Render 3 Service Request Cards (Photographer / Equipment / Studio)
 function renderPhotographers() {
     if (!serviceGrid) return;
     serviceGrid.innerHTML = '';
 
-    photographers.forEach(p => {
-        const todayJobs = getPhotographerTodayJobs(p.name);
-        const isBusyToday = todayJobs.length > 0;
+    const todayStr = getLocalTodayStr();
+    const pendingCount = bookings.filter(b => getBookingStatus(b) === 'pending').length;
 
-        const statusClass = isBusyToday ? 'is-busy' : 'is-free';
-        const statusText = isBusyToday
-            ? `ติดคิวงานวันนี้ (${escapeHtml(todayJobs.length)})`
-            : 'ว่างพร้อมรับงาน';
+    requestServices.forEach(s => {
+        let statusClass = 'is-free';
+        let statusText = 'ส่งคำขอได้ทันที';
 
-        const safeName = escapeHtml(p.name);
-        const safeImage = escapeHtml(p.image);
+        if (s.id === 'photographer') {
+            const approvedToday = getApprovedBookings().filter(b =>
+                photographers.some(p => p.name === (b.photographer || b.photographerName)) && b.date === todayStr
+            ).length;
+            statusText = approvedToday > 0 ? `งานอนุมัติวันนี้ (${approvedToday})` : 'ทีมพร้อมให้บริการ';
+        } else if (s.id === 'studio') {
+            const studioToday = getPhotographerTodayJobs('ห้องสตูดิโอ').length;
+            statusClass = studioToday > 0 ? 'is-busy' : 'is-free';
+            statusText = studioToday > 0 ? `อนุมัติวันนี้ (${studioToday})` : 'ว่างพร้อมใช้งาน';
+        } else {
+            const equipToday = getPhotographerTodayJobs('จองอุปกรณ์').length;
+            statusText = equipToday > 0 ? `อนุมัติยืมวันนี้ (${equipToday})` : 'พร้อมให้บริการ';
+        }
+
+        const safeTarget = escapeHtml(s.name);
+        const safeTitle = escapeHtml(s.displayTitle);
+        const safeDesc = escapeHtml(s.description);
+        const safeBtn = escapeHtml(s.buttonText);
+        const safeImage = escapeHtml(s.image);
 
         const cardHTML = `
-            <div class="room-card" data-id="${escapeHtml(p.id)}">
+            <div class="room-card" data-id="${escapeHtml(s.id)}">
                 <div class="room-image">
-                    <img src="${safeImage}" alt="${safeName}" loading="lazy">
+                    <img src="${safeImage}" alt="${safeTitle}" loading="lazy">
                 </div>
                 <div class="room-content">
-                    <div class="card-meta-row" style="justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px;">
-                        <h4 class="room-title" style="margin: 0;">${safeName}</h4>
+                    <div class="card-meta-row" style="justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
+                        <h4 class="room-title" style="margin: 0;">${safeTitle}</h4>
                         <span class="card-status ${statusClass}">
                             <span class="status-dot" aria-hidden="true"></span>
-                            <span class="status-label">${statusText}</span>
+                            <span class="status-label">${escapeHtml(statusText)}</span>
                         </span>
                     </div>
+                    <p class="room-desc">${safeDesc}</p>
 
                     <div class="room-footer">
-                        <button type="button" class="btn-book" data-booking-target="${safeName}">
-                            <span class="material-symbols-rounded" aria-hidden="true">event_available</span>
-                            <span>จอง ${safeName}</span>
+                        <button type="button" class="btn-book" data-booking-target="${safeTarget}">
+                            <span class="material-symbols-rounded" aria-hidden="true">send</span>
+                            <span>${safeBtn}</span>
                         </button>
                     </div>
                 </div>
@@ -1423,67 +1624,482 @@ function renderPhotographers() {
         `;
         serviceGrid.insertAdjacentHTML('beforeend', cardHTML);
     });
+
+    if (canManageQueue() && pendingCount > 0) {
+        updateNotifications();
+    }
 }
 
-// Render Other Services Cards (Equipment & Studio)
+// Render Read-only Photographer Status Strip (PR & Admin only)
 function renderOtherServices() {
     if (!otherServicesGrid) return;
     otherServicesGrid.innerHTML = '';
 
-    otherServices.forEach(s => {
-        const todayJobs = getPhotographerTodayJobs(s.name);
+    if (!canManageQueue()) {
+        if (photographerTeamSection) photographerTeamSection.style.display = 'none';
+        return;
+    }
+
+    if (photographerTeamSection) photographerTeamSection.style.display = 'block';
+
+    photographers.forEach(p => {
+        const todayJobs = getPhotographerTodayJobs(p.name);
         const isBusyToday = todayJobs.length > 0;
-
         const statusClass = isBusyToday ? 'is-busy' : 'is-free';
-        let statusText = '';
-        if (s.id === 'studio') {
-            statusText = isBusyToday
-                ? `มีการจองวันนี้ (${escapeHtml(todayJobs.length)})`
-                : 'ว่างพร้อมใช้งาน';
-        } else {
-            statusText = isBusyToday
-                ? `มีรายการยืมวันนี้ (${escapeHtml(todayJobs.length)})`
-                : 'พร้อมให้บริการ';
-        }
+        const statusText = isBusyToday
+            ? `ติดคิวงานวันนี้ (${todayJobs.length})`
+            : 'ว่างพร้อมรับงาน';
 
-        const safeName = escapeHtml(s.name);
-        const safeDisplayTitle = escapeHtml(s.name === 'ห้องสตูดิโอ' ? 'จองห้องสตูดิโอ ทำสื่อประชาสัมพันธ์' : s.name);
-        const safeCategory = escapeHtml(s.category);
-        const safeIcon = escapeHtml(s.icon);
-        const safeDesc = escapeHtml(s.description);
-        const safeButtonText = escapeHtml(s.buttonText);
-        const safeImage = escapeHtml(s.image);
-
-        const cardHTML = `
-            <div class="room-card" data-id="${escapeHtml(s.id)}">
-                <div class="room-image">
-                    <img src="${safeImage}" alt="${safeName}" loading="lazy">
-                </div>
-                <div class="room-content">
-                    <div class="card-meta-row">
-                        <span class="card-category">
-                            <span class="material-symbols-rounded" aria-hidden="true">${safeIcon}</span>
-                            <span>${safeCategory}</span>
-                        </span>
-                        <span class="card-status ${statusClass}">
-                            <span class="status-dot" aria-hidden="true"></span>
-                            <span class="status-label">${statusText}</span>
-                        </span>
+        const pillHTML = `
+            <div class="photographer-status-pill">
+                <div class="photographer-status-pill-left">
+                    <div class="photographer-status-pill-icon">
+                        <span class="material-symbols-rounded" aria-hidden="true">${escapeHtml(p.icon)}</span>
                     </div>
-                    <h4 class="room-title">${safeDisplayTitle}</h4>
-                    <p class="room-desc">${safeDesc}</p>
-
-                    <div class="room-footer">
-                        <button type="button" class="btn-book" data-booking-target="${safeName}">
-                            <span class="material-symbols-rounded" aria-hidden="true">event_available</span>
-                            <span>${safeButtonText}</span>
-                        </button>
-                    </div>
+                    <strong style="font-size: 0.96rem;">${escapeHtml(p.name)}</strong>
                 </div>
+                <span class="card-status ${statusClass}">
+                    <span class="status-dot" aria-hidden="true"></span>
+                    <span class="status-label">${escapeHtml(statusText)}</span>
+                </span>
             </div>
         `;
-        otherServicesGrid.insertAdjacentHTML('beforeend', cardHTML);
+        otherServicesGrid.insertAdjacentHTML('beforeend', pillHTML);
     });
+}
+
+function syncRequestFilterChipsUI() {
+    const bar = document.getElementById('request-status-filter-bar');
+    if (!bar) return;
+    bar.querySelectorAll('.filter-chip').forEach(c => {
+        c.classList.toggle('active', c.dataset.status === selectedRequestStatusFilter);
+    });
+}
+
+function renderRequests() {
+    if (!requestsTbody) return;
+    requestsTbody.innerHTML = '';
+
+    const isStaff = canManageQueue();
+    let list = isStaff
+        ? [...bookings]
+        : bookings.filter(b => currentUser && b.ownerUid === currentUser.uid);
+
+    if (selectedRequestStatusFilter && selectedRequestStatusFilter !== 'all') {
+        list = list.filter(b => getBookingStatus(b) === selectedRequestStatusFilter);
+    }
+
+    if (list.length === 0) {
+        const emptyText = selectedRequestStatusFilter === 'pending'
+            ? (isStaff ? 'ไม่มีคำขอรอดำเนินการในขณะนี้' : 'คุณยังไม่มีคำขอที่รอดำเนินการ')
+            : 'ไม่พบรายการคำขอตามสถานะที่เลือก';
+        requestsTbody.innerHTML = `
+            <tr>
+                <td colspan="8" style="text-align: center; padding: 32px; color: var(--text-muted);">
+                    <span class="material-symbols-rounded" style="font-size: 32px; display: block; margin-bottom: 8px; opacity: 0.6;">inbox</span>
+                    ${escapeHtml(emptyText)}
+                </td>
+            </tr>
+        `;
+        return;
+    }
+
+    list.sort((a, b) => {
+        const aTime = a.createdAt || a.date || '';
+        const bTime = b.createdAt || b.date || '';
+        return String(bTime).localeCompare(String(aTime));
+    });
+
+    list.forEach(b => {
+        const st = getBookingStatus(b);
+        let statusBadge = `<span class="badge-status badge-req-approved">อนุมัติ / มอบหมายแล้ว</span>`;
+        if (st === 'pending') {
+            statusBadge = `<span class="badge-status badge-req-pending">รอดำเนินการ</span>`;
+        } else if (st === 'cancelled') {
+            statusBadge = `<span class="badge-status badge-req-cancelled">ยกเลิก / ไม่อนุมัติ</span>`;
+        }
+
+        const rawPhotographer = b.photographer || b.photographerName || 'รอมอบหมายช่างภาพ';
+        let targetIcon = 'person';
+        if (rawPhotographer === 'จองอุปกรณ์') targetIcon = 'inventory_2';
+        else if (rawPhotographer === 'ห้องสตูดิโอ') targetIcon = 'photo_camera_front';
+        else if (rawPhotographer === 'รอมอบหมายช่างภาพ') targetIcon = 'hourglass_top';
+
+        let actionHTML = '';
+        if (isStaff) {
+            if (st === 'pending') {
+                actionHTML = `<button type="button" class="btn-role-toggle btn-role-grant" data-review-key="${escapeHtml(b.key)}"><span class="material-symbols-rounded" style="font-size: 16px;">assignment_ind</span><span>มอบหมาย / อนุมัติ</span></button>`;
+            } else if (st === 'approved') {
+                actionHTML = `<button type="button" class="btn-role-toggle btn-role-grant" data-review-key="${escapeHtml(b.key)}"><span class="material-symbols-rounded" style="font-size: 16px;">edit</span><span>จัดการคิว</span></button>`;
+            } else {
+                actionHTML = `<button type="button" class="btn-cancel-booking" data-booking-key="${escapeHtml(b.key)}"><span class="material-symbols-rounded" style="font-size: 15px;">delete</span><span>ลบรายการ</span></button>`;
+            }
+        } else if (canCancelBooking(b) && st !== 'cancelled') {
+            actionHTML = `<button type="button" class="btn-cancel-booking" data-booking-key="${escapeHtml(b.key)}"><span class="material-symbols-rounded" style="font-size: 15px;">delete</span><span>ยกเลิกคำขอ</span></button>`;
+        } else {
+            actionHTML = `<span class="action-muted">—</span>`;
+        }
+
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td style="font-weight: 500; white-space: nowrap;">${escapeHtml(formatThaiDate(b.date, 'short'))}</td>
+            <td style="white-space: nowrap; font-variant-numeric: tabular-nums;">${escapeHtml(b.startTime || '')} - ${escapeHtml(b.endTime || '')}</td>
+            <td>
+                <span class="photographer-tag">
+                    <span class="material-symbols-rounded" style="font-size: 15px;">${targetIcon}</span>
+                    ${escapeHtml(rawPhotographer)}
+                </span>
+                ${b.serviceType ? `<div style="font-size: 0.76rem; color: var(--text-muted); margin-top: 3px;">${escapeHtml(b.serviceType)}</div>` : ''}
+            </td>
+            <td>
+                <div style="font-weight: 600; color: var(--text-main);">${escapeHtml(b.title || '-')}</div>
+                ${b.equipment ? `<div style="font-size: 0.78rem; color: var(--primary); margin-top: 2px;">อุปกรณ์: ${escapeHtml(b.equipment)}</div>` : ''}
+                ${b.notes ? `<div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 2px;">หมายเหตุ: ${escapeHtml(b.notes)}</div>` : ''}
+                ${b.cancelReason ? `<div style="font-size: 0.78rem; color: #DC2626; margin-top: 2px;">เหตุผลที่ยกเลิก: ${escapeHtml(b.cancelReason)}</div>` : ''}
+            </td>
+            <td>${escapeHtml(b.location || 'ไม่ระบุสถานที่')}</td>
+            <td>
+                <div style="font-weight: 500; color: var(--primary);">${escapeHtml(b.bookedBy || '-')}</div>
+                ${b.phone ? `<div style="font-size: 0.78rem; color: var(--text-muted);">${escapeHtml(b.phone)}</div>` : ''}
+            </td>
+            <td>
+                ${statusBadge}
+                ${b.assignedByName && st !== 'pending' ? `<div style="font-size: 0.72rem; color: var(--text-muted); margin-top: 3px;">โดย ${escapeHtml(b.assignedByName)}</div>` : ''}
+            </td>
+            <td>${actionHTML}</td>
+        `;
+        requestsTbody.appendChild(tr);
+    });
+}
+
+function updateNotifications() {
+    if (!currentUser) return;
+    const isStaff = canManageQueue();
+    const todayStr = getLocalTodayStr();
+
+    let items = [];
+    let badgeCount = 0;
+
+    if (isStaff) {
+        const pendingItems = bookings
+            .filter(b => getBookingStatus(b) === 'pending')
+            .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+        badgeCount = pendingItems.length;
+        items = pendingItems.slice(0, 12).map(b => ({
+            key: b.key,
+            actionType: 'review',
+            title: `คำขอใหม่: ${b.title || '-'}`,
+            meta: `${b.bookedBy || '-'} • ${formatThaiDate(b.date, 'short')} ${b.startTime || ''}-${b.endTime || ''} น.`
+        }));
+    } else {
+        const myRecent = bookings
+            .filter(b => b.ownerUid === currentUser.uid && (getBookingStatus(b) === 'pending' || b.date >= todayStr))
+            .sort((a, b) => String(b.assignedAt || b.createdAt || '').localeCompare(String(a.assignedAt || a.createdAt || '')));
+        badgeCount = myRecent.filter(b => getBookingStatus(b) === 'pending').length;
+        items = myRecent.slice(0, 12).map(b => {
+            const st = getBookingStatus(b);
+            const prefix = st === 'pending'
+                ? 'รอดำเนินการ'
+                : st === 'approved'
+                    ? `อนุมัติแล้ว (${b.photographer || '-'})`
+                    : 'ยกเลิก / ไม่อนุมัติ';
+            return {
+                key: b.key,
+                actionType: 'requests',
+                title: `[${prefix}] ${b.title || '-'}`,
+                meta: `${formatThaiDate(b.date, 'short')} ${b.startTime || ''}-${b.endTime || ''} น.${b.cancelReason ? ` • ${b.cancelReason}` : ''}`
+            };
+        });
+    }
+
+    if (notiBadge) {
+        notiBadge.textContent = badgeCount > 99 ? '99+' : String(badgeCount);
+        notiBadge.style.display = badgeCount > 0 ? 'flex' : 'none';
+    }
+    if (navRequestsBadge) {
+        navRequestsBadge.textContent = badgeCount > 99 ? '99+' : String(badgeCount);
+        navRequestsBadge.style.display = badgeCount > 0 ? 'inline-flex' : 'none';
+    }
+
+    if (notiList) {
+        if (items.length === 0) {
+            notiList.innerHTML = `<div class="noti-empty">${isStaff ? 'ไม่มีคำขอรอดำเนินการ' : 'ยังไม่มีการแจ้งเตือนใหม่'}</div>`;
+        } else {
+            notiList.innerHTML = items.map(it => `
+                <button type="button" class="noti-item" data-noti-action="${escapeHtml(it.actionType)}" data-noti-key="${escapeHtml(it.key)}">
+                    <span class="noti-item-title">${escapeHtml(it.title)}</span>
+                    <span class="noti-item-meta">${escapeHtml(it.meta)}</span>
+                </button>
+            `).join('');
+        }
+    }
+}
+
+function updatePrReviewConflictUI(booking) {
+    if (!booking || !prConflictWarning) return;
+    let targetName = booking.photographer || '';
+    if (isPhotographerRequest(booking) && prAssignPhotographer) {
+        targetName = prAssignPhotographer.value;
+    }
+
+    const overlap = findOverlapForTarget(targetName, booking.date, booking.startTime, booking.endTime, booking.key);
+    if (overlap) {
+        prConflictWarning.textContent = `คิวชนเวลา: "${targetName}" มีงานอนุมัติแล้ว "${overlap.title}" เวลา ${overlap.startTime}-${overlap.endTime} น. กรุณาเลือกช่างภาพท่านอื่น`;
+        prConflictWarning.style.display = 'block';
+        if (btnPrApprove) btnPrApprove.disabled = true;
+    } else {
+        prConflictWarning.textContent = '';
+        prConflictWarning.style.display = 'none';
+        if (btnPrApprove) btnPrApprove.disabled = false;
+    }
+}
+
+function openPrReviewModal(bookingKey) {
+    if (!canManageQueue()) {
+        showToast('เฉพาะเจ้าหน้าที่ประชาสัมพันธ์หรือผู้ดูแลระบบเท่านั้น', true);
+        return;
+    }
+    const booking = bookings.find(item => item.key === bookingKey);
+    if (!booking) return;
+
+    pendingReviewKey = bookingKey;
+    const isPhotoReq = isPhotographerRequest(booking);
+
+    if (prReviewModalTitle) {
+        prReviewModalTitle.textContent = getBookingStatus(booking) === 'approved'
+            ? 'จัดการคิวงาน / เปลี่ยนช่างภาพ'
+            : 'พิจารณาคำขอ & มอบหมายงาน';
+    }
+    if (prReviewTitle) prReviewTitle.textContent = booking.title || '-';
+    if (prReviewType) prReviewType.textContent = `${booking.photographer || 'ขอจองช่างภาพ'} (${booking.serviceType || '-'})`;
+    if (prReviewDatetime) prReviewDatetime.textContent = `${formatThaiDate(booking.date, 'long')} เวลา ${booking.startTime || ''}-${booking.endTime || ''} น.`;
+    if (prReviewLocation) prReviewLocation.textContent = booking.location || '-';
+    if (prReviewRequester) prReviewRequester.textContent = `${booking.bookedBy || '-'}${booking.phone ? ` (${booking.phone})` : ''}`;
+
+    if (prReviewEquipmentRow && prReviewEquipment) {
+        if (booking.equipment) {
+            prReviewEquipment.textContent = booking.equipment;
+            prReviewEquipmentRow.style.display = 'flex';
+        } else {
+            prReviewEquipmentRow.style.display = 'none';
+        }
+    }
+    if (prReviewNotesRow && prReviewNotes) {
+        if (booking.notes) {
+            prReviewNotes.textContent = booking.notes;
+            prReviewNotesRow.style.display = 'flex';
+        } else {
+            prReviewNotesRow.style.display = 'none';
+        }
+    }
+    if (prCancelReason) prCancelReason.value = booking.cancelReason || '';
+
+    if (prAssignGroup && prAssignPhotographer) {
+        if (isPhotoReq) {
+            prAssignGroup.style.display = 'flex';
+            prAssignPhotographer.innerHTML = '';
+            let firstFreeName = '';
+            photographers.forEach(p => {
+                const conflict = findOverlapForTarget(p.name, booking.date, booking.startTime, booking.endTime, booking.key);
+                const opt = document.createElement('option');
+                opt.value = p.name;
+                opt.textContent = conflict
+                    ? `${p.name} (ติดคิว: ${conflict.title} ${conflict.startTime}-${conflict.endTime})`
+                    : `${p.name} (ว่างในช่วงเวลานี้)`;
+                prAssignPhotographer.appendChild(opt);
+                if (!conflict && !firstFreeName) firstFreeName = p.name;
+            });
+
+            if (photographers.some(p => p.name === booking.photographer)) {
+                prAssignPhotographer.value = booking.photographer;
+            } else if (firstFreeName) {
+                prAssignPhotographer.value = firstFreeName;
+            }
+        } else {
+            prAssignGroup.style.display = 'none';
+        }
+    }
+
+    updatePrReviewConflictUI(booking);
+
+    if (prReviewModal) prReviewModal.classList.add('active');
+    document.body.style.overflow = 'hidden';
+}
+
+function closePrReviewModal() {
+    pendingReviewKey = null;
+    if (prReviewModal) prReviewModal.classList.remove('active');
+    document.body.style.overflow = 'auto';
+}
+
+async function handlePrApprove() {
+    if (!pendingReviewKey || !currentUser || !canManageQueue() || !database) return;
+    const booking = bookings.find(item => item.key === pendingReviewKey);
+    if (!booking) return;
+
+    const isPhotoReq = isPhotographerRequest(booking);
+    const assignedTarget = isPhotoReq && prAssignPhotographer
+        ? prAssignPhotographer.value
+        : booking.photographer;
+
+    const overlap = findOverlapForTarget(assignedTarget, booking.date, booking.startTime, booking.endTime, booking.key);
+    if (overlap) {
+        showToast(`ไม่สามารถอนุมัติได้ เนื่องจาก "${assignedTarget}" ติดคิวงาน "${overlap.title}" เวลา ${overlap.startTime}-${overlap.endTime} น.`, true);
+        return;
+    }
+
+    if (btnPrApprove) btnPrApprove.disabled = true;
+    if (btnPrReject) btnPrReject.disabled = true;
+
+    try {
+        await database.ref(`photographer_bookings/${booking.key}`).update({
+            status: 'approved',
+            photographer: assignedTarget,
+            assignedByUid: currentUser.uid,
+            assignedByName: String(currentUser.displayName || currentUser.email).slice(0, 150),
+            assignedAt: new Date().toISOString(),
+            cancelReason: ''
+        });
+
+        writeActivityLog(
+            'booking_approved',
+            'booking',
+            `${booking.title || '-'} -> ${assignedTarget}`,
+            `อนุมัติลงปฏิทินงาน วันที่ ${formatThaiDate(booking.date, 'short')} เวลา ${booking.startTime}-${booking.endTime} น.`
+        );
+        closePrReviewModal();
+        showToast(`อนุมัติและมอบหมาย "${assignedTarget}" ลงปฏิทินงานเรียบร้อยแล้ว`);
+    } catch (error) {
+        console.error('PR approve error:', error);
+        showToast(isPermissionOrAuthError(error)
+            ? 'ไม่มีสิทธิ์อนุมัติรายการนี้ (PERMISSION_DENIED)'
+            : 'เกิดข้อผิดพลาดในการอนุมัติ กรุณาลองใหม่อีกครั้ง', true);
+    } finally {
+        if (btnPrApprove) btnPrApprove.disabled = false;
+        if (btnPrReject) btnPrReject.disabled = false;
+    }
+}
+
+async function handlePrReject() {
+    if (!pendingReviewKey || !currentUser || !canManageQueue() || !database) return;
+    const booking = bookings.find(item => item.key === pendingReviewKey);
+    if (!booking) return;
+
+    const reason = (prCancelReason?.value || '').trim();
+    if (!reason) {
+        showToast('กรุณาระบุเหตุผลในการไม่อนุมัติ / ยกเลิกงาน', true);
+        if (prCancelReason) prCancelReason.focus();
+        return;
+    }
+
+    if (btnPrApprove) btnPrApprove.disabled = true;
+    if (btnPrReject) btnPrReject.disabled = true;
+
+    try {
+        await database.ref(`photographer_bookings/${booking.key}`).update({
+            status: 'cancelled',
+            cancelReason: reason.slice(0, 300),
+            assignedByUid: currentUser.uid,
+            assignedByName: String(currentUser.displayName || currentUser.email).slice(0, 150),
+            assignedAt: new Date().toISOString()
+        });
+
+        writeActivityLog(
+            'booking_rejected',
+            'booking',
+            `${booking.title || '-'} (${booking.bookedBy || '-'})`,
+            `ไม่อนุมัติ/ยกเลิกงาน วันที่ ${formatThaiDate(booking.date, 'short')} เหตุผล: ${reason}`
+        );
+        closePrReviewModal();
+        showToast('ยกเลิก / ไม่อนุมัติคำขอเรียบร้อยแล้ว');
+    } catch (error) {
+        console.error('PR reject error:', error);
+        showToast(isPermissionOrAuthError(error)
+            ? 'ไม่มีสิทธิ์ยกเลิกรายการนี้ (PERMISSION_DENIED)'
+            : 'เกิดข้อผิดพลาดในการยกเลิกคำขอ กรุณาลองใหม่อีกครั้ง', true);
+    } finally {
+        if (btnPrApprove) btnPrApprove.disabled = false;
+        if (btnPrReject) btnPrReject.disabled = false;
+    }
+}
+
+function setupPrDispatchAndNotifications() {
+    const reqFilterBar = document.getElementById('request-status-filter-bar');
+    if (reqFilterBar) {
+        reqFilterBar.addEventListener('click', (e) => {
+            const chip = e.target.closest('.filter-chip');
+            if (!chip) return;
+            selectedRequestStatusFilter = chip.dataset.status || 'all';
+            syncRequestFilterChipsUI();
+            renderRequests();
+        });
+    }
+
+    if (requestsTbody) {
+        requestsTbody.addEventListener('click', (e) => {
+            const reviewBtn = e.target.closest('button[data-review-key]');
+            if (reviewBtn) {
+                openPrReviewModal(reviewBtn.dataset.reviewKey);
+                return;
+            }
+            const cancelBtn = e.target.closest('.btn-cancel-booking[data-booking-key]');
+            if (cancelBtn) {
+                openCancelConfirmModal(cancelBtn.dataset.bookingKey);
+            }
+        });
+    }
+
+    if (prAssignPhotographer) {
+        prAssignPhotographer.addEventListener('change', () => {
+            const booking = bookings.find(item => item.key === pendingReviewKey);
+            if (booking) updatePrReviewConflictUI(booking);
+        });
+    }
+
+    if (closePrReviewModalBtn) closePrReviewModalBtn.addEventListener('click', closePrReviewModal);
+    if (dismissPrReviewModalBtn) dismissPrReviewModalBtn.addEventListener('click', closePrReviewModal);
+    if (btnPrApprove) btnPrApprove.addEventListener('click', handlePrApprove);
+    if (btnPrReject) btnPrReject.addEventListener('click', handlePrReject);
+    if (prReviewModal) {
+        prReviewModal.addEventListener('click', (e) => {
+            if (e.target === prReviewModal) closePrReviewModal();
+        });
+    }
+
+    if (btnNotifications && notiDropdown) {
+        btnNotifications.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const isOpen = notiDropdown.style.display !== 'none';
+            notiDropdown.style.display = isOpen ? 'none' : 'block';
+        });
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('#noti-wrapper')) {
+                notiDropdown.style.display = 'none';
+            }
+        });
+    }
+
+    if (btnNotiOpenRequests) {
+        btnNotiOpenRequests.addEventListener('click', () => {
+            switchView('requests');
+        });
+    }
+
+    if (notiList) {
+        notiList.addEventListener('click', (e) => {
+            const itemBtn = e.target.closest('.noti-item');
+            if (!itemBtn) return;
+            if (notiDropdown) notiDropdown.style.display = 'none';
+            const actionType = itemBtn.dataset.notiAction;
+            const key = itemBtn.dataset.notiKey;
+            if (actionType === 'review' && key && canManageQueue()) {
+                switchView('requests');
+                openPrReviewModal(key);
+            } else {
+                switchView('requests');
+            }
+        });
+    }
 }
 
 // Render Schedule Table
@@ -1492,8 +2108,8 @@ function renderSchedule() {
     scheduleTbody.innerHTML = '';
     const paginationControls = document.getElementById('pagination-controls');
 
-    // Filter by photographer filter
-    let filteredBookings = [...bookings];
+    // Only show approved jobs in the main Schedule Table
+    let filteredBookings = getApprovedBookings();
     if (selectedPhotographerFilter && selectedPhotographerFilter !== "all") {
         filteredBookings = filteredBookings.filter(b =>
             (b.photographer === selectedPhotographerFilter) ||
@@ -1664,7 +2280,20 @@ function updateResourceAlertBanner(todayStr) {
     const alertEl = document.getElementById('resource-alert-indicator');
     if (!alertEl) return;
 
-    const resourceBookings = bookings.filter(b =>
+    const pendingRequests = bookings.filter(b => getBookingStatus(b) === 'pending');
+    if (canManageQueue() && pendingRequests.length > 0) {
+        alertEl.style.display = 'inline-flex';
+        alertEl.innerHTML = `
+            <span class="material-symbols-rounded indicator-icon" style="color: #D97706;">notifications_active</span>
+            <span class="indicator-text">แจ้งเตือน PR: มีคำขอจองรอมอบหมาย/อนุมัติ ${escapeHtml(pendingRequests.length)} รายการ (คลิกพิจารณา)</span>
+        `;
+        alertEl.onclick = () => {
+            switchView('requests');
+        };
+        return;
+    }
+
+    const resourceBookings = getApprovedBookings().filter(b =>
         (b.photographer === 'จองอุปกรณ์' || b.photographer === 'ห้องสตูดิโอ') &&
         b.date >= todayStr
     );
@@ -1702,11 +2331,11 @@ function updateBookingStatus() {
     const todayStr = getLocalTodayStr();
     updateResourceAlertBanner(todayStr);
 
-    // Calculate how many photographers have jobs today (exclude equipment/studio)
+    // Calculate how many photographers have approved jobs today (exclude equipment/studio)
     const photographerNames = new Set(photographers.map(p => p.name));
     const busyTodayPhotographers = new Set();
-    bookings.filter(b => b.date === todayStr).forEach(b => {
-        const name = b.photographer || b.photographerName || 'ช่างภาพหนึ่ง';
+    getApprovedBookings().filter(b => b.date === todayStr).forEach(b => {
+        const name = b.photographer || b.photographerName || '';
         if (photographerNames.has(name)) {
             busyTodayPhotographers.add(name);
         }
@@ -1748,35 +2377,49 @@ function setupDatabaseListener() {
             const data = snapshot.val();
             const nextBookings = [];
             const nextKeys = new Set();
+            const nextStateMap = new Map();
+
             if (data) {
                 for (let key in data) {
                     const item = { ...data[key], key };
+                    const st = getBookingStatus(item);
                     nextBookings.push(item);
                     nextKeys.add(key);
+                    nextStateMap.set(key, { status: st, photographer: item.photographer || '' });
 
-                    if (hasInitializedRealtime && !knownBookingKeys.has(key)) {
-                        if (item.photographer === 'จองอุปกรณ์') {
-                            showToast(`แจ้งเตือนใหม่: มีการจองอุปกรณ์ (${item.equipment || item.title}) วันที่ ${formatThaiDate(item.date, 'short')} เวลา ${item.startTime}-${item.endTime} น.`);
-                        } else if (item.photographer === 'ห้องสตูดิโอ') {
-                            showToast(`แจ้งเตือนใหม่: มีการจองห้องสตูดิโอ (${item.title}) วันที่ ${formatThaiDate(item.date, 'short')} เวลา ${item.startTime}-${item.endTime} น.`);
+                    if (hasInitializedRealtime) {
+                        const prev = previousBookingStates.get(key);
+                        if (!prev && st === 'pending' && canManageQueue() && item.ownerUid !== currentUser.uid) {
+                            showToast(`คำขอใหม่: "${item.title}" โดย ${item.bookedBy || '-'} (${formatThaiDate(item.date, 'short')} ${item.startTime}-${item.endTime} น.)`);
+                        } else if (prev && prev.status !== st && item.ownerUid === currentUser.uid) {
+                            if (st === 'approved') {
+                                showToast(`คำขอ "${item.title}" ได้รับอนุมัติแล้ว (${item.photographer || '-'})`);
+                            } else if (st === 'cancelled') {
+                                showToast(`คำขอ "${item.title}" ถูกยกเลิก/ไม่อนุมัติ${item.cancelReason ? `: ${item.cancelReason}` : ''}`, true);
+                            }
                         }
                     }
                 }
             }
             bookings = nextBookings;
             knownBookingKeys = nextKeys;
+            previousBookingStates = nextStateMap;
             hasInitializedRealtime = true;
 
             renderPhotographers();
             renderOtherServices();
+            renderRequests();
             renderSchedule();
+            updateNotifications();
         }, (error) => {
             console.error("Firebase read error:", error);
             if (isPermissionOrAuthError(error)) {
                 bookings = [];
                 renderPhotographers();
                 renderOtherServices();
+                renderRequests();
                 renderSchedule();
+                updateNotifications();
                 showToast('ไม่สามารถโหลดตารางคิวได้: ไม่มีสิทธิ์เข้าถึงข้อมูล (PERMISSION_DENIED) กรุณาเข้าสู่ระบบใหม่หรือตรวจสอบสิทธิ์กับผู้ดูแลระบบ', true);
                 return;
             }
@@ -1788,40 +2431,33 @@ function setupDatabaseListener() {
 }
 
 function syncModalFieldsForTarget(targetName) {
-    const p = photographers.find(item => item.name === targetName);
-    const s = otherServices.find(item => item.name === targetName);
+    const s = requestServices.find(item => item.name === targetName) || requestServices[0];
     const serviceTypeSelect = document.getElementById('booking-service-type');
     const equipmentGroup = document.getElementById('booking-equipment-group');
     const equipmentInput = document.getElementById('booking-equipment');
     const locationInput = document.getElementById('booking-location');
 
-    if (p) {
-        if (modalServiceName) modalServiceName.textContent = `จองคิว: ${p.name}`;
-        if (modalServiceDesc) modalServiceDesc.textContent = 'กรอกข้อมูลรายละเอียดงาน สถานที่ และเวลาที่ต้องการ';
-        if (serviceTypeSelect) serviceTypeSelect.value = p.defaultService;
+    if (modalServiceName) modalServiceName.textContent = s.displayTitle;
+    if (modalServiceDesc) modalServiceDesc.textContent = s.description;
+    if (serviceTypeSelect) serviceTypeSelect.value = s.defaultService;
+
+    if (s.name === 'จองอุปกรณ์') {
+        if (equipmentGroup) equipmentGroup.style.display = 'block';
+        if (equipmentInput) equipmentInput.required = true;
+        if (locationInput && locationInput.value === 'ห้องสตูดิโอ (กลุ่มประชาสัมพันธ์)') {
+            locationInput.value = '';
+        }
+    } else if (s.name === 'ห้องสตูดิโอ') {
+        if (equipmentGroup) equipmentGroup.style.display = 'none';
+        if (equipmentInput) equipmentInput.required = false;
+        if (locationInput && !locationInput.value.trim()) {
+            locationInput.value = 'ห้องสตูดิโอ (กลุ่มประชาสัมพันธ์)';
+        }
+    } else {
         if (equipmentGroup) equipmentGroup.style.display = 'none';
         if (equipmentInput) equipmentInput.required = false;
         if (locationInput && locationInput.value === 'ห้องสตูดิโอ (กลุ่มประชาสัมพันธ์)') {
             locationInput.value = '';
-        }
-    } else if (s) {
-        const displayTitle = s.name === 'ห้องสตูดิโอ' ? 'จองห้องสตูดิโอ ทำสื่อประชาสัมพันธ์' : s.name;
-        if (modalServiceName) modalServiceName.textContent = displayTitle;
-        if (modalServiceDesc) modalServiceDesc.textContent = s.description;
-        if (serviceTypeSelect) serviceTypeSelect.value = s.defaultService;
-
-        if (s.name === 'จองอุปกรณ์') {
-            if (equipmentGroup) equipmentGroup.style.display = 'block';
-            if (equipmentInput) equipmentInput.required = true;
-            if (locationInput && locationInput.value === 'ห้องสตูดิโอ (กลุ่มประชาสัมพันธ์)') {
-                locationInput.value = '';
-            }
-        } else {
-            if (equipmentGroup) equipmentGroup.style.display = 'none';
-            if (equipmentInput) equipmentInput.required = false;
-            if (locationInput && !locationInput.value.trim()) {
-                locationInput.value = 'ห้องสตูดิโอ (กลุ่มประชาสัมพันธ์)';
-            }
         }
     }
 }
@@ -1833,15 +2469,12 @@ window.openBookingModal = function(targetOrId) {
         return;
     }
 
-    let selectedTarget = "ช่างภาพหนึ่ง";
+    let selectedTarget = "รอมอบหมายช่างภาพ";
 
     if (typeof targetOrId === 'string') {
-        if (targetOrId === 'จองอุปกรณ์' || targetOrId === 'ห้องสตูดิโอ' || targetOrId.includes('ช่างภาพ')) {
+        if (targetOrId === 'จองอุปกรณ์' || targetOrId === 'ห้องสตูดิโอ' || targetOrId === 'รอมอบหมายช่างภาพ') {
             selectedTarget = targetOrId;
         }
-    } else if (typeof targetOrId === 'number') {
-        const p = photographers.find(item => item.id === targetOrId);
-        if (p) selectedTarget = p.name;
     }
 
     const photographerSelect = document.getElementById('booking-photographer');
@@ -2042,17 +2675,11 @@ if (bookingForm) {
             return;
         }
 
-        // Overlap condition: check per photographer or studio room (allow concurrent equipment bookings)
-        if (photographer !== 'จองอุปกรณ์') {
-            const overlappingJob = bookings.find(b => {
-                const bPhotographer = b.photographer || b.photographerName || 'ช่างภาพหนึ่ง';
-                if (bPhotographer !== photographer) return false;
-                if (b.date !== date) return false;
-                return (startTime < b.endTime) && (endTime > b.startTime);
-            });
-
-            if (overlappingJob) {
-                showToast(`ไม่สามารถจองได้ เนื่องจาก "${photographer}" มีคิวงาน "${overlappingJob.title}" เวลา ${overlappingJob.startTime} - ${overlappingJob.endTime} น. แล้ว`, true);
+        // Only check studio overlap upfront against approved bookings; photographers are assigned by PR staff
+        if (photographer === 'ห้องสตูดิโอ') {
+            const overlappingStudio = findOverlapForTarget('ห้องสตูดิโอ', date, startTime, endTime);
+            if (overlappingStudio) {
+                showToast(`ไม่สามารถส่งคำขอได้ เนื่องจาก "ห้องสตูดิโอ" มีคิวอนุมัติแล้ว "${overlappingStudio.title}" เวลา ${overlappingStudio.startTime} - ${overlappingStudio.endTime} น.`, true);
                 return;
             }
         }
@@ -2065,16 +2692,24 @@ if (bookingForm) {
         const submitBtn = document.getElementById('btn-submit-booking') || bookingForm.querySelector('button[type="submit"]');
         const originalContent = submitBtn ? submitBtn.innerHTML : '';
         if (submitBtn) {
-            submitBtn.innerHTML = '<span class="material-symbols-rounded" style="font-size: 18px; vertical-align: middle;">sync</span> กำลังบันทึกข้อมูล...';
+            submitBtn.innerHTML = '<span class="material-symbols-rounded" style="font-size: 18px; vertical-align: middle;">sync</span> กำลังส่งคำขอ...';
             submitBtn.disabled = true;
         }
 
+        const requestType = photographer === 'จองอุปกรณ์'
+            ? 'equipment'
+            : photographer === 'ห้องสตูดิโอ'
+                ? 'studio'
+                : 'photographer';
+
         const newBooking = {
             id: Date.now(),
-            photographer,
+            requestType,
+            status: 'pending',
+            photographer: requestType === 'photographer' ? 'รอมอบหมายช่างภาพ' : photographer,
             title,
             serviceType,
-            equipment: photographer === 'จองอุปกรณ์' ? equipment : '',
+            equipment: requestType === 'equipment' ? equipment : '',
             bookedBy,
             phone,
             date,
@@ -2089,11 +2724,11 @@ if (bookingForm) {
             createdAt: new Date().toISOString()
         };
 
-        const successMsg = photographer === 'จองอุปกรณ์'
-            ? `แจ้งเตือนการจองอุปกรณ์ (${equipment}) วันที่ ${formatThaiDate(date, 'short')} เวลา ${startTime}-${endTime} น. สำเร็จ!`
-            : photographer === 'ห้องสตูดิโอ'
-                ? `แจ้งเตือนการจองห้องสตูดิโอ วันที่ ${formatThaiDate(date, 'short')} เวลา ${startTime}-${endTime} น. สำเร็จ!`
-                : `จองคิว "${photographer}" วันที่ ${formatThaiDate(date, 'short')} สำเร็จแล้ว!`;
+        const successMsg = requestType === 'photographer'
+            ? `ส่งคำขอจองช่างภาพ วันที่ ${formatThaiDate(date, 'short')} เรียบร้อยแล้ว — รอกลุ่มประชาสัมพันธ์มอบหมายช่างภาพ`
+            : requestType === 'equipment'
+                ? `ส่งคำขอจองอุปกรณ์ (${equipment}) วันที่ ${formatThaiDate(date, 'short')} เรียบร้อยแล้ว — รอกลุ่มประชาสัมพันธ์อนุมัติ`
+                : `ส่งคำขอจองห้องสตูดิโอ วันที่ ${formatThaiDate(date, 'short')} เรียบร้อยแล้ว — รอกลุ่มประชาสัมพันธ์อนุมัติ`;
 
         database.ref('photographer_bookings').push(newBooking)
             .then(() => {
@@ -2173,8 +2808,8 @@ function renderCalendar() {
     const isCurrentMonthYear = (year === now.getFullYear() && month === now.getMonth());
     const todayDate = now.getDate();
 
-    // Map date to booked set
-    const bookedDates = new Set(bookings.map(b => b.date));
+    // Map date to approved bookings only
+    const bookedDates = new Set(getApprovedBookings().map(b => b.date));
 
     for (let i = 1; i <= daysInMonth; i++) {
         const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(i).padStart(2, '0')}`;
@@ -2198,6 +2833,7 @@ document.addEventListener('DOMContentLoaded', () => {
     setupCardBookingDelegation();
     setupScheduleActionDelegation();
     setupAdminManagementDelegation();
+    setupPrDispatchAndNotifications();
     setupCalendarDelegation();
     initAuth();
 });
