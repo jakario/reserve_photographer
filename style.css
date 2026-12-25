@@ -1917,6 +1917,221 @@ h1, h2, h3, h4, h5, h6 {
     cursor: pointer;
 }
 
+/* --- PR Dispatch Flow, Roles & Notifications --- */
+.user-role-badge.is-pr {
+    background: rgba(14, 165, 233, 0.16);
+    color: #0284C7;
+}
+
+[data-theme="dark"] .user-role-badge.is-pr {
+    background: rgba(14, 165, 233, 0.24);
+    color: #38BDF8;
+}
+
+.nav-badge {
+    margin-left: auto;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: var(--radius-full);
+    background: #EF4444;
+    color: #FFFFFF;
+    font-size: 0.72rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.noti-wrapper {
+    position: relative;
+}
+
+.noti-dropdown {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: 0;
+    width: 340px;
+    max-width: calc(100vw - 2rem);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+    z-index: 60;
+    overflow: hidden;
+}
+
+.noti-dropdown-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.92rem;
+}
+
+.noti-link-btn {
+    background: none;
+    border: none;
+    color: var(--primary);
+    font-family: inherit;
+    font-size: 0.82rem;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.noti-link-btn:hover {
+    text-decoration: underline;
+}
+
+.noti-list {
+    max-height: 340px;
+    overflow-y: auto;
+}
+
+.noti-item {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    transition: background 0.15s ease;
+    text-align: left;
+    width: 100%;
+    background: transparent;
+    border-left: none;
+    border-right: none;
+    border-top: none;
+    font-family: inherit;
+    color: var(--text-main);
+}
+
+.noti-item:last-child {
+    border-bottom: none;
+}
+
+.noti-item:hover {
+    background: var(--primary-light);
+}
+
+.noti-item-title {
+    font-size: 0.86rem;
+    font-weight: 600;
+}
+
+.noti-item-meta {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+}
+
+.noti-empty {
+    padding: 24px 16px;
+    text-align: center;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+}
+
+.photographer-status-strip {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+}
+
+@media (max-width: 768px) {
+    .photographer-status-strip {
+        grid-template-columns: 1fr;
+    }
+}
+
+.photographer-status-pill {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 14px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    box-shadow: var(--shadow-sm);
+}
+
+.photographer-status-pill-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.photographer-status-pill-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-md);
+    background: var(--primary-light);
+    color: var(--primary);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.dispatch-info-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 14px;
+    margin-bottom: 1.2rem;
+    border-radius: var(--radius-md);
+    background: var(--primary-light);
+    color: var(--primary);
+    font-size: 0.84rem;
+    line-height: 1.5;
+}
+
+.pr-conflict-warning {
+    margin-bottom: 1rem;
+    padding: 10px 14px;
+    border-radius: var(--radius-md);
+    background: rgba(239, 68, 68, 0.1);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    color: #DC2626;
+    font-size: 0.84rem;
+    line-height: 1.5;
+}
+
+[data-theme="dark"] .pr-conflict-warning {
+    background: rgba(239, 68, 68, 0.18);
+    color: #FCA5A5;
+}
+
+.badge-req-pending {
+    background: #FEF3C7;
+    color: #B45309;
+}
+
+[data-theme="dark"] .badge-req-pending {
+    background: rgba(245, 158, 11, 0.22);
+    color: #FBBF24;
+}
+
+.badge-req-approved {
+    background: rgba(16, 185, 129, 0.14);
+    color: #059669;
+}
+
+[data-theme="dark"] .badge-req-approved {
+    background: rgba(16, 185, 129, 0.22);
+    color: #34D399;
+}
+
+.badge-req-cancelled {
+    background: rgba(239, 68, 68, 0.12);
+    color: #DC2626;
+}
+
+[data-theme="dark"] .badge-req-cancelled {
+    background: rgba(239, 68, 68, 0.2);
+    color: #F87171;
+}
+
 @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
